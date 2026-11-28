@@ -35,6 +35,7 @@ import chatbot
 import gemini
 import injuries
 import picks
+import parlay
 import props_stats
 import rundown
 import scans
@@ -56,7 +57,7 @@ REFERENCE_BOOKS = [
     "betrivers", "bovada", "betonlineag", "lowvig",
 ]
 # Low-margin "sharp" books are better at pricing, so their opinion counts more.
-SHARP_WEIGHTS = {"pinnacle": 3.0, "betfair_ex_eu": 2.0, "lowvig": 1.5}
+SHARP_WEIGHTS = {"pinnacle": 3.0, "betfair_ex_eu": 2.0, "lowvig": 1.5, "novig": 1.5}   # novig: a no-margin exchange (ParlayAPI)
 
 FEATURED_MARKETS = ["h2h", "spreads", "totals"]
 PROP_MARKETS = {
@@ -182,6 +183,7 @@ DEMO = False
 API_KEY = None
 GEMINI_KEY = None      # Google AI Studio key (config.json "gemini_key"): AI answers for questions the chatbot can't
 RUNDOWN_KEY = None     # TheRundown's free key (config.json "therundown_key"): main lines without credits
+PARLAY_KEY = None      # ParlayAPI's free key (config.json "parlay_key"): main lines, 1,000 free credits a month
 _cache = {}
 _cache_lock = threading.Lock()
 _quota = {"remaining": None, "used": None}
@@ -315,7 +317,7 @@ def add_props(sport, target, events):
     books = books_param(target)
     soon = datetime.now(timezone.utc) + timedelta(hours=48)
     upcoming = [e for e in events if parse_time(e["commence_time"]) < soon
-                and not e["id"].startswith("rd_")][:PROP_EVENTS_PER_SPORT]   # rd_: not on The Odds API's list
+                and not e["id"].startswith(("rd_", "pa_"))][:PROP_EVENTS_PER_SPORT]   # rd_/pa_: not on The Odds API's list
     for ev in upcoming:
         try:
             extra = api_get(
@@ -344,6 +346,21 @@ def fetch_events_free(sport, target, include_props):
         rundown.match_ids(events, api_get(f"/sports/{sport}/events"))
     except ApiError:
         pass                                   # no match list: games keep TheRundown's ids
+    if include_props:
+        add_props(sport, target, events)
+    return events
+
+
+def fetch_events_parlay(sport, target, include_props):
+    """Main lines from ParlayAPI's free credits (3 a league), matched to The Odds API's free game
+    list so ids and names stay the same. Props, if asked for, still come from The Odds API."""
+    events = parlay.fetch_events(PARLAY_KEY, sport, target)
+    if events is None:
+        raise ApiError("not on ParlayAPI. Choose another source above to scan it")
+    try:
+        rundown.match_ids(events, api_get(f"/sports/{sport}/events"))
+    except ApiError:
+        pass                                   # no match list: games keep ParlayAPI's ids
     if include_props:
         add_props(sport, target, events)
     return events
@@ -1095,11 +1112,14 @@ def run_scan(target, sports, include_props, min_books, source="odds_api"):
     now = datetime.now(timezone.utc)
     rows, errors, failed = [], [], []
     free = source == "therundown" and RUNDOWN_KEY and not DEMO
+    pa = source == "parlayapi" and PARLAY_KEY and not DEMO
+    fetch = fetch_events_free if free else fetch_events_parlay if pa else fetch_events
+    used = "therundown" if free else "parlayapi" if pa else "odds_api"
 
     def one(sport):
         try:
-            return sport, (fetch_events_free if free else fetch_events)(sport, target, include_props), None
-        except (ApiError, rundown.RundownError) as e:
+            return sport, fetch(sport, target, include_props), None
+        except (ApiError, rundown.RundownError, parlay.ParlayError) as e:
             return sport, [], f"{sport}: {e}"
 
     with ThreadPoolExecutor(max_workers=6) as pool:
@@ -1112,13 +1132,13 @@ def run_scan(target, sports, include_props, min_books, source="odds_api"):
                     continue  # skip games already underway; live odds move too fast
                 for r in analyze_event(ev, target, min_books):
                     # where the main-line odds came from (props always come from The Odds API)
-                    r["odds_source"] = "therundown" if ev.get("source") == "therundown" and not r.get("player") else "odds_api"
+                    r["odds_source"] = ev["source"] if ev.get("source") in ("therundown", "parlayapi") and not r.get("player") else "odds_api"
                     rows.append(r)
     rows.sort(key=lambda r: r["ev"], reverse=True)
     return {
         "book": TARGET_BOOKS[target], "demo": DEMO, "generated": now.isoformat(),
         "count": len(rows), "rows": rows, "errors": errors, "failed": failed, "quota": _quota,
-        "source": "therundown" if free else "odds_api", "rundown_usage": rundown.usage,
+        "source": used, "rundown_usage": rundown.usage, "parlay_usage": parlay.usage,
     }
 
 
@@ -1220,7 +1240,7 @@ def demo_events(sport, target, include_props):
     return events
 
 
-CODE_FILES = [ROOT / "app.py", ROOT / "stats.py", ROOT / "picks.py", ROOT / "backup.py", ROOT / "scans.py", ROOT / "props_stats.py", ROOT / "wagers.py", ROOT / "injuries.py", ROOT / "rundown.py", ROOT / "chatbot.py", ROOT / "gemini.py"]
+CODE_FILES = [ROOT / "app.py", ROOT / "stats.py", ROOT / "picks.py", ROOT / "backup.py", ROOT / "scans.py", ROOT / "props_stats.py", ROOT / "wagers.py", ROOT / "injuries.py", ROOT / "rundown.py", ROOT / "parlay.py", ROOT / "chatbot.py", ROOT / "gemini.py"]
 _started_with = {f: f.stat().st_mtime for f in CODE_FILES if f.exists()}
 
 
@@ -1538,7 +1558,9 @@ class Handler(BaseHTTPRequestHandler):
                                 "github_backup": GITBACKUP.status() if GITBACKUP else {"enabled": False},
                                 "prop_sports": list(PROP_MARKETS),
                                 "rundown": bool(RUNDOWN_KEY) and not DEMO, "rundown_usage": rundown.usage,
-                                "rundown_sports": list(rundown.SPORT_IDS), "ai": bool(GEMINI_KEY) and not DEMO})
+                                "rundown_sports": list(rundown.SPORT_IDS), "ai": bool(GEMINI_KEY) and not DEMO,
+                                "parlay": bool(PARLAY_KEY) and not DEMO, "parlay_usage": parlay.usage,
+                                "parlay_sports": sorted(parlay.SPORTS)})
             elif url.path == "/api/autoscan":
                 self.send_json(autoscan_status())
             elif url.path == "/api/accuracy":
@@ -1593,13 +1615,14 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    global DEMO, API_KEY, RUNDOWN_KEY, AUTOSCAN, GEMINI_KEY, IMAGES, PICKS, TRACK, BACKUP, GITBACKUP, SCANS, WAGERS
+    global DEMO, API_KEY, RUNDOWN_KEY, AUTOSCAN, GEMINI_KEY, IMAGES, PICKS, TRACK, BACKUP, GITBACKUP, SCANS, WAGERS, PARLAY_KEY
     ap = argparse.ArgumentParser(description="Betting value finder")
     ap.add_argument("--demo", action="store_true", help="use made-up sample data")
     ap.add_argument("--port", type=int, default=8765)
     args = ap.parse_args()
     API_KEY = load_api_key()
     RUNDOWN_KEY = (os.environ.get("THERUNDOWN_KEY") or load_config().get("therundown_key") or "").strip() or None
+    PARLAY_KEY = (os.environ.get("PARLAY_API_KEY") or load_config().get("parlay_key") or "").strip() or None
     GEMINI_KEY = (os.environ.get("GEMINI_KEY") or load_config().get("gemini_key") or "").strip() or None
     DEMO = args.demo or not API_KEY
     IMAGES = ImageFinder()

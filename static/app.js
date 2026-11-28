@@ -198,6 +198,10 @@ function scanTargets() { return leaguesInTab().map(s => s.key).filter(k => state
 
 // Main lines from TheRundown's free plan (no credits) when it's set up and chosen.
 const freeSource = () => !!(state.cfg && state.cfg.rundown && $('#source').value === 'therundown');
+// Main lines from ParlayAPI's free monthly credits (3 a league), when it's set up and chosen.
+const parlaySource = () => !!(state.cfg && state.cfg.parlay && $('#source').value === 'parlayapi');
+const sourceParam = () => freeSource() ? 'therundown' : parlaySource() ? 'parlayapi' : 'odds_api';
+const PA_CREDITS_PER_LEAGUE = 3;
 
 // Free odds points a scan would use, from how many games each league had in its last scan.
 function freeScanPoints(sports) {
@@ -213,7 +217,10 @@ function renderScanButton() {
   const props = $('#props').checked;
   const notFree = freeSource() ? scanTargets().filter(k => !state.cfg.rundown_sports.includes(k)).length : 0;
   const est = freeSource() ? freeScanPoints(scanTargets()) : 0, left = pointsLeft();
+  const paLeagues = parlaySource() ? scanTargets().filter(k => state.cfg.parlay_sports.includes(k)).length : 0;
+  const paLeft = state.parlayUsage && state.parlayUsage.remaining;
   const cost = state.cfg.demo ? ''
+    : parlaySource() ? `<small>about ${paLeagues * PA_CREDITS_PER_LEAGUE} ParlayAPI credits${paLeft != null ? ` of ${paLeft.toLocaleString()} left` : ''}${props ? ', props use Odds API credits' : ''}${n > paLeagues ? `; ${n - paLeagues} not on ParlayAPI` : ''}</small>`
     : freeSource() ? `<small>about ${fmtPts(est)} free points${left != null ? ` of ${fmtPts(left)} left` : ''}${props ? ', props use credits' : ''}${notFree ? `; ${notFree} not on the free plan` : ''}</small>`
     : `<small>about ${n * CREDITS_PER_LEAGUE}${props ? '+' : ''} credits</small>`;
   $('#scan').innerHTML = n ? `Scan ${n} league${n > 1 ? 's' : ''}${cost}` : 'Pick a league';
@@ -235,10 +242,11 @@ async function scan() {
   }
   $('#scan').disabled = true;
   setStatus(freeSource() ? `Loading TheRundown's free odds (a few seconds per league)…`
+    : parlaySource() ? `Loading ParlayAPI's odds for ${state.book.name} and about 9 other sportsbooks…`
     : `Checking ${state.book.name}'s odds against the market…`);
   try {
     const p = new URLSearchParams({ book: state.book.key, sports: sports.join(','),
-      props: $('#props').checked ? 1 : 0, min_books: 1, source: freeSource() ? 'therundown' : 'odds_api' });
+      props: $('#props').checked ? 1 : 0, min_books: 1, source: sourceParam() });
     const res = await getJSON('/api/scan?' + p);
     const at = Date.now();
     STATS.known = {};            // fresh odds: ask for fresh stats too
@@ -247,6 +255,7 @@ async function scan() {
     sports.filter(k => !failed.has(k)).forEach(k => state.results[k] = { rows: [], at });
     res.rows.filter(r => !failed.has(r.sport_key)).forEach(r => (state.results[r.sport_key] ||= { rows: [], at }).rows.push(r));
     state.source = res.source;
+    if (res.parlay_usage && res.parlay_usage.remaining != null) state.parlayUsage = res.parlay_usage;
     showCredits(res.quota, res.rundown_usage);
     renderAll(true);
     if (res.errors.length) setStatus(`Some leagues couldn't be loaded: ${res.errors.join('; ')}`, true);
@@ -276,6 +285,14 @@ function showCredits(q, rd) {
       const span = document.createElement('span');
       span.className = 'rd-line';
       span.innerHTML = `<b>${rd.remaining.toLocaleString()}</b> of ${(rd.limit || 20000).toLocaleString()} free odds points left today`;
+      el.appendChild(span);
+    }
+    el.querySelector('.pa-line')?.remove();
+    const pa = state.parlayUsage;
+    if (state.cfg && state.cfg.parlay && pa && pa.remaining != null) {
+      const span = document.createElement('span');
+      span.className = 'rd-line pa-line';
+      span.innerHTML = `<b>${pa.remaining.toLocaleString()}</b> of ${(pa.limit || 1000).toLocaleString()} ParlayAPI credits left this month`;
       el.appendChild(span);
     }
   });
@@ -328,7 +345,8 @@ function renderResults(fresh) {
   if (latest && !$('#status').classList.contains('err')) {
     const pos = all.filter(r => r.ev > 0).length;
     setStatus(`${all.length} bets checked, ${pos} with positive value. Updated ${ago(latest)}.` +
-      (state.source === 'therundown' ? ` Odds from TheRundown's free plan: FanDuel compared with DraftKings and BetMGM only, up to 5 minutes old, so value and confidence are rougher than with The Odds API.` : ''));
+      (state.source === 'therundown' ? ` Odds from TheRundown's free plan: FanDuel compared with DraftKings and BetMGM only, up to 5 minutes old, so value and confidence are rougher than with The Odds API.`
+       : state.source === 'parlayapi' ? ` Main lines from ParlayAPI's free credits: FanDuel compared with about 9 other sportsbooks (no Pinnacle).` : ''));
   }
   const hidden = Object.keys(state.results).filter(k => (state.tab === 'all' || state.groupOf[k] === state.tab)
     && !state.picked.has(k) && state.results[k].rows.length).length;
@@ -646,11 +664,16 @@ async function init() {
   state.cfg = await getJSON('/api/config');
   document.querySelectorAll('.sidetabs button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.side === state.sideTab)));
   $('#sort').value = $('#mfSort').value = state.sideTab === 'likely' ? 'chance' : 'ev';
-  if (state.cfg.rundown) {
+  if (state.cfg.rundown || state.cfg.parlay) {
     $('#sourceWrap').hidden = false;
-    $('#source').value = localStorage.getItem('oddfinder.source') || 'therundown';
+    $('#source option[value="therundown"]').hidden = !state.cfg.rundown;
+    $('#source option[value="parlayapi"]').hidden = !state.cfg.parlay;
+    const saved = localStorage.getItem('oddfinder.source');
+    const ok = v => v === 'odds_api' || (v === 'therundown' && state.cfg.rundown) || (v === 'parlayapi' && state.cfg.parlay);
+    $('#source').value = ok(saved) ? saved : state.cfg.rundown ? 'therundown' : 'parlayapi';
     if (freeSource()) $('#minBooks').value = 2;      // only 2 other books on the free plan
     state.rundownUsage = state.cfg.rundown_usage;
+    state.parlayUsage = state.cfg.parlay_usage;
   }
   await loadPicks();
   wagersApi({ action: 'list' }).catch(() => {});      // bankroll for suggested stakes
@@ -1455,7 +1478,7 @@ function renderBot(s) {
     table('When the bot said…', 'If its chances are right, each row wins about as often as expected. Give it a few hundred bets before reading much into it.', s.calibration, 'Chance of success') +
     table('By confidence', 'High confidence should be the most reliable.', s.by_confidence, 'Confidence') +
     table('By league', '', s.by_league, 'League') +
-    table('By odds source', 'Free odds compare FanDuel with only 2 books, so their value estimates are rougher.', s.by_source || [], 'Odds from') +
+    table('By odds source', 'TheRundown\'s free odds compare FanDuel with only 2 books, so their value estimates are rougher.', s.by_source || [], 'Odds from') +
     table('By bet type', '', s.by_type, 'Bet type');
 
   $('#bRecentTitle').hidden = !s.recent.length;

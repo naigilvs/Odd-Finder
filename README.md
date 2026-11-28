@@ -52,6 +52,12 @@ With a free TheRundown key in `config.json` (`"therundown_key": "..."`; sign up 
 
 Limits of the free plan: FanDuel is compared with only **DraftKings and BetMGM** (no Pinnacle), odds can be up to 5 minutes old, and there are no player props or alternate lines. So value and confidence are rougher than with The Odds API, and the **Books needed** filter drops to 2 when the free source is chosen. FanDuel's lines sometimes appear on TheRundown only close to game day. If **Player props** is ticked, props still come from The Odds API and use credits; **More bets** always uses The Odds API. Leagues TheRundown doesn't cover for free (e.g. tennis) say so in the scan message. Choose **The Odds API (uses credits)** for the sharper comparison.
 
+## Main lines from ParlayAPI (free credits)
+
+With a free ParlayAPI key in `config.json` (`"parlay_key": "..."`; sign up at parlay-api.com, no card), **ParlayAPI (free credits)** appears in the **Odds from** menu. Its free plan has 1,000 credits a month. A scan loads one league's moneylines, spreads and totals for every game, comparing FanDuel with about 9 other sportsbooks (DraftKings, BetMGM, Caesars, BetRivers, Bovada, Fanatics, Hard Rock, bet365 and Novig, a no-margin exchange that counts a bit more), for **3 credits a league**. So that's about 330 league scans a month, with far more books than TheRundown's 2, but no Pinnacle. The credits left this month show under the Scan button. Games are matched to The Odds API's game list (free), so ids, names, saved picks and results stay the same. It covers the NBA, NHL, NFL, MLB, college football and basketball, MLS, the Champions League and the big European soccer leagues.
+
+Its FanDuel player props are often missing (on Nov 28 it had one FanDuel prop for a game where The Odds API had ten players' points), so if **Player props** is ticked, props still come from The Odds API and use its credits. Automatic scans and the chat's own odds checks still use TheRundown.
+
 ## Adding another sportsbook later
 
 Add it to `TARGET_BOOKS` in `app.py`, using The Odds API's bookmaker key, for example `"draftkings": "DraftKings"`.

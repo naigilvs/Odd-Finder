@@ -542,7 +542,7 @@ def track_summary(bets, since=None, view="side"):
         "by_confidence": [r for lvl in ("High", "Medium", "Low") for r in group(lambda b: b.get("confidence") or "–") if r["name"] == lvl],
         "by_league": group(lambda b: b.get("sport") or b["sport_key"]),
         "by_source": group(lambda b: b.get("odds_source") or "earlier",
-                           lambda k: {"therundown": "Free odds (TheRundown: 2 books)", "odds_api": "The Odds API (about 10 books)",
+                           lambda k: {"therundown": "Free odds (TheRundown: 2 books)", "odds_api": "The Odds API (about 10 books)", "parlayapi": "ParlayAPI (about 10 books)",
                                       "earlier": "Before sources were recorded"}.get(k, k)),
         "by_type": group(lambda b: base_market(b["market"]),
                          lambda k: {"h2h": "Moneyline", "spreads": "Spread", "totals": "Total", "team_totals": "Team total",
