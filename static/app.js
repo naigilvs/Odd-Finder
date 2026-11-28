@@ -1764,17 +1764,26 @@ function closeMenu() {
   setTimeout(() => { if (!document.body.classList.contains('menu-open')) $('#sidebar').hidden = true; }, 200);
 }
 
+// Each page remembers how far down you were, so switching pages (or coming back from a
+// player's prop page) returns you to the same spot. A player's prop page always starts at the top.
+const PAGE_SCROLL = {};
 function showPage(page) {
+  const leaving = Object.keys(PAGES).find(k => !$(PAGES[k]).hidden);
+  if (leaving && leaving !== 'player') PAGE_SCROLL[leaving] = window.scrollY;
   Object.entries(PAGES).forEach(([k, sel]) => $(sel).hidden = k !== page);
   document.querySelectorAll('.side-item').forEach(b =>
     b.dataset.page === page ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   closeMenu();
-  window.scrollTo(0, 0);
-  if (page === 'picks') { renderPicks(); checkResults(); }
-  if (page === 'bot') loadBot(true);
-  if (page === 'wagers') loadWagers();
+  let loading = null;
+  if (page === 'picks') { renderPicks(); loading = checkResults(); }
+  if (page === 'bot') loading = loadBot(true);
+  if (page === 'wagers') loading = loadWagers();
   if (page === 'props') renderProps();
   if (page === 'player') renderPlayer();
+  const y = page === 'player' || leaving === page ? 0 : (PAGE_SCROLL[page] || 0);
+  window.scrollTo(0, y);
+  // pages that load their data first: go back to the spot once it's there (unless you've scrolled since)
+  if (y && loading && loading.then) loading.then(() => { if (!$(PAGES[page]).hidden && window.scrollY < 5) window.scrollTo(0, y); }).catch(() => {});
 }
 
 $('#menuBtn').onclick = openMenu;
