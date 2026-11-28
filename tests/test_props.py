@@ -28,6 +28,7 @@ def season(seed=4, n_games=500):
                 pts = max(0, round(rng.gauss(mins * rate[p] * leaky.get(opp, 1.0), 4)))
                 players.append({"name": p, "team": team, "min": mins, "pts": pts, "reb": rng.randint(0, 10),
                                 "ast": rng.randint(0, 8), "3pm": rng.randint(0, 4)})
+        P.add_combos("basketball_nba", players)
         games.append({"date": f"2026-{1 + i // 250:02d}-{1 + (i % 250) // 9:02d}T{i % 9:02d}:00Z",
                       "season": 2026 if i < n_games // 2 else 2027, "home": h, "away": a, "players": players})
     return games, rate
@@ -80,6 +81,7 @@ def tired_season(seed=5, n_games=900):
                                 "reb": rng.randint(0, 10), "ast": rng.randint(0, 8), "3pm": rng.randint(0, 4)})
             last[team] = hour
         date = datetime.fromtimestamp(hour * 3600, timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
+        P.add_combos("basketball_nba", players)
         games.append({"date": date, "season": 2026 if i < n_games // 2 else 2027, "home": h, "away": a, "players": players})
     return games, hour
 
@@ -108,6 +110,15 @@ class Context(unittest.TestCase):
         m.players = {"Big": {"rate": {"reb": 0.3, "ast": 0.05}}, "Guard": {"rate": {"reb": 0.1, "ast": 0.2}},
                      "Wing": {"rate": {"reb": 0.15, "ast": 0.08}}}
         self.assertEqual([m.role(n) for n in ("Big", "Guard", "Wing")], ["big", "ball handler", "wing"])
+
+
+class Combos(unittest.TestCase):
+    def test_combined_stats_are_added_and_judged(self):
+        pl = [{"pts": 20.0, "reb": 7.0, "ast": 5.0, "3pm": 2.0}]
+        P.add_combos("basketball_nba", pl)
+        self.assertEqual((pl[0]["pra"], pl[0]["pr"], pl[0]["pa"], pl[0]["ra"]), (32.0, 27.0, 25.0, 12.0))
+        self.assertEqual(P.SPORTS["basketball_nba"]["markets"]["player_points_rebounds_assists"], "pra")
+        self.assertTrue(P.handles({"sport_key": "basketball_nba", "market": "player_points_rebounds"}))
 
 
 class Gate(unittest.TestCase):

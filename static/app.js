@@ -200,7 +200,11 @@ function scanTargets() { return leaguesInTab().map(s => s.key).filter(k => state
 const freeSource = () => !!(state.cfg && state.cfg.rundown && $('#source').value === 'therundown');
 // Main lines from ParlayAPI's free monthly credits (3 a league), when it's set up and chosen.
 const parlaySource = () => !!(state.cfg && state.cfg.parlay && $('#source').value === 'parlayapi');
-const sourceParam = () => freeSource() ? 'therundown' : parlaySource() ? 'parlayapi' : 'odds_api';
+// Smart: each league from the cheapest source that works (ParlayAPI, then TheRundown, then The Odds
+// API); props from ParlayAPI first and The Odds API only for what it lacked; props scanned in the
+// last hour reused.
+const smartSource = () => !!(state.cfg && (state.cfg.parlay || state.cfg.rundown) && $('#source').value === 'auto');
+const sourceParam = () => smartSource() ? 'auto' : freeSource() ? 'therundown' : parlaySource() ? 'parlayapi' : 'odds_api';
 const PA_CREDITS_PER_LEAGUE = 3;
 
 // Free odds points a scan would use, from how many games each league had in its last scan.
@@ -219,7 +223,9 @@ function renderScanButton() {
   const est = freeSource() ? freeScanPoints(scanTargets()) : 0, left = pointsLeft();
   const paLeagues = parlaySource() ? scanTargets().filter(k => state.cfg.parlay_sports.includes(k)).length : 0;
   const paLeft = state.parlayUsage && state.parlayUsage.remaining;
+  const smartPa = smartSource() && state.cfg.parlay && (paLeft == null || paLeft > 150);
   const cost = state.cfg.demo ? ''
+    : smartSource() ? `<small>${smartPa ? `about ${scanTargets().filter(k => state.cfg.parlay_sports.includes(k)).length * PA_CREDITS_PER_LEAGUE} ParlayAPI credits` : 'free odds points'}${props ? '; props from ParlayAPI first, Odds API only for gaps' : ''}</small>`
     : parlaySource() ? `<small>about ${paLeagues * PA_CREDITS_PER_LEAGUE} ParlayAPI credits${paLeft != null ? ` of ${paLeft.toLocaleString()} left` : ''}${props ? ', props use Odds API credits' : ''}${n > paLeagues ? `; ${n - paLeagues} not on ParlayAPI` : ''}</small>`
     : freeSource() ? `<small>about ${fmtPts(est)} free points${left != null ? ` of ${fmtPts(left)} left` : ''}${props ? ', props use credits' : ''}${notFree ? `; ${notFree} not on the free plan` : ''}</small>`
     : `<small>about ${n * CREDITS_PER_LEAGUE}${props ? '+' : ''} credits</small>`;
@@ -241,7 +247,8 @@ async function scan() {
     if (!confirm(msg)) return;
   }
   $('#scan').disabled = true;
-  setStatus(freeSource() ? `Loading TheRundown's free odds (a few seconds per league)…`
+  setStatus(smartSource() ? `Loading odds from the cheapest source for each league${$('#props').checked ? ', then props (ParlayAPI first; props scanned in the last hour are reused)' : ''}…`
+    : freeSource() ? `Loading TheRundown's free odds (a few seconds per league)…`
     : parlaySource() ? `Loading ParlayAPI's odds for ${state.book.name} and about 9 other sportsbooks…`
     : `Checking ${state.book.name}'s odds against the market…`);
   try {
@@ -255,6 +262,8 @@ async function scan() {
     sports.filter(k => !failed.has(k)).forEach(k => state.results[k] = { rows: [], at });
     res.rows.filter(r => !failed.has(r.sport_key)).forEach(r => (state.results[r.sport_key] ||= { rows: [], at }).rows.push(r));
     state.source = res.source;
+    state.sourcesUsed = res.sources || [];
+    state.reusedProps = (res.reused_props || []).length;
     if (res.parlay_usage && res.parlay_usage.remaining != null) state.parlayUsage = res.parlay_usage;
     showCredits(res.quota, res.rundown_usage);
     renderAll(true);
@@ -346,7 +355,8 @@ function renderResults(fresh) {
     const pos = all.filter(r => r.ev > 0).length;
     setStatus(`${all.length} bets checked, ${pos} with positive value. Updated ${ago(latest)}.` +
       (state.source === 'therundown' ? ` Odds from TheRundown's free plan: FanDuel compared with DraftKings and BetMGM only, up to 5 minutes old, so value and confidence are rougher than with The Odds API.`
-       : state.source === 'parlayapi' ? ` Main lines from ParlayAPI's free credits: FanDuel compared with about 9 other sportsbooks (no Pinnacle).` : ''));
+       : state.source === 'parlayapi' ? ` Main lines from ParlayAPI's free credits: FanDuel compared with about 9 other sportsbooks (no Pinnacle).`
+       : state.source === 'auto' && (state.sourcesUsed || []).length ? ` Odds from ${state.sourcesUsed.map(x => SRC_NAMES[x] || x).join(', ')}${state.reusedProps ? `; props for ${state.reusedProps} game${state.reusedProps > 1 ? 's' : ''} reused from the last hour (no credits)` : ''}.` : ''));
   }
   const hidden = Object.keys(state.results).filter(k => (state.tab === 'all' || state.groupOf[k] === state.tab)
     && !state.picked.has(k) && state.results[k].rows.length).length;
@@ -499,7 +509,7 @@ async function loadInjuries() {
     rows.forEach(r => { if (!(statKey(r) in INJ.known)) INJ.known[statKey(r)] = {}; });
   } catch (e) { /* injury news is optional */ }
   INJ.busy = false;
-  if (changed) { renderTabs(); renderResults(); if (!$('#moreView').hidden) renderMore(); }
+  if (changed) { renderTabs(); renderResults(); if (!$('#moreView').hidden) renderMore(); if (!$('#propsView').hidden) renderProps(true); }
 }
 
 function injTag(r) {
@@ -546,7 +556,7 @@ async function loadStats(fromTimer) {
     if (res.pending) STATS.timer = setTimeout(() => loadStats(true), 5000);
   } catch (e) { /* stats are optional; the market numbers still show */ }
   STATS.busy = false;
-  if (changed) { renderTabs(); renderResults(); if (!$('#moreView').hidden) renderMore(); }
+  if (changed) { renderTabs(); renderResults(); if (!$('#moreView').hidden) renderMore(); if (!$('#propsView').hidden) renderProps(true); }
 }
 
 async function loadAccuracy() {
@@ -657,6 +667,7 @@ function renderAll(fresh) {
   renderTabs();
   renderLeagues();
   renderResults(fresh);
+  renderPropsCount();
 }
 
 /* ---------------- boot ---------------- */
@@ -668,9 +679,11 @@ async function init() {
     $('#sourceWrap').hidden = false;
     $('#source option[value="therundown"]').hidden = !state.cfg.rundown;
     $('#source option[value="parlayapi"]').hidden = !state.cfg.parlay;
+    $('#source option[value="auto"]').hidden = false;
     const saved = localStorage.getItem('oddfinder.source');
-    const ok = v => v === 'odds_api' || (v === 'therundown' && state.cfg.rundown) || (v === 'parlayapi' && state.cfg.parlay);
-    $('#source').value = ok(saved) ? saved : state.cfg.rundown ? 'therundown' : 'parlayapi';
+    const ok = v => v === 'odds_api' || v === 'auto' || (v === 'therundown' && state.cfg.rundown) || (v === 'parlayapi' && state.cfg.parlay);
+    $('#source').value = ok(saved) && localStorage.getItem('oddfinder.smart') ? saved : 'auto';   // Smart is the new default
+    localStorage.setItem('oddfinder.smart', '1');
     if (freeSource()) $('#minBooks').value = 2;      // only 2 other books on the free plan
     state.rundownUsage = state.cfg.rundown_usage;
     state.parlayUsage = state.cfg.parlay_usage;
@@ -896,13 +909,16 @@ function betDetails(r) {
       <li>Chance ${esc(book)}'s price implies: <b>${pct(r.book_prob)}</b>, margin included.</li>
       <li>Confidence: <b>${c.label}</b>, because of: ${esc(c.why)}.</li>
     </ul>
-    ${form}`;
+    ${form}
+    ${r.player && r.point != null ? '<div id="bmHit" class="bm-hit"></div>' : ''}`;
 }
 
 function openBet(r) {
   if (!r) return;
   $('#bmBody').innerHTML = betDetails(r);
-  $('#betModal').showModal();
+  PROPS.openRow = r.player && r.point != null ? r : null;
+  if (PROPS.openRow) fillHitRates(r);
+  if (!$('#betModal').open) $('#betModal').showModal();
   $('#bmBody .close').onclick = () => $('#betModal').close();
   $('#bmAsk').onclick = () => askAboutBet(r);
   const os = otherSides(r);
@@ -924,6 +940,155 @@ function openBet(r) {
 }
 
 const betFromRow = el => (el.dataset.list === 'more' ? more.shown : state.shown)[+el.dataset.i];
+
+/* ---------------- All props: every scanned player prop, both sides, with hit rates ---------------- */
+const PROPS = { forms: {}, asked: new Set(), flat: [] };
+const formKey = r => `${r.sport_key}|${r.market.replace(/^alternate_/, '')}|${r.player}|${r.point}|${r.event_id}`;
+const SIDE_ORDER = ['Over', 'Yes', 'Under', 'No'];
+const allPropRows = () => Object.values(state.results).flatMap(v => v.rows).concat(more.rows).filter(r => r.player);
+
+// One entry per player + stat + line, with its sides (Over and Under, or Yes).
+function propGroups(rows) {
+  const g = new Map();
+  for (const r of rows) {
+    const k = `${r.event_id}|${r.market}|${r.player}|${r.point ?? ''}`;
+    if (!g.has(k)) g.set(k, {});
+    g.get(k)[r.outcome] = r;                       // a later scan of the same side replaces an earlier one
+  }
+  return [...g.values()].map(sides => {
+    const list = Object.keys(sides).sort((a, b) => SIDE_ORDER.indexOf(a) - SIDE_ORDER.indexOf(b)).map(o => sides[o]);
+    return { first: list[0], sides: list, pick: list.reduce((a, b) => b.ev > a.ev ? b : a),
+             likely: list.reduce((a, b) => chance(b) > chance(a) ? b : a) };
+  });
+}
+
+function renderPropsCount() {
+  const n = propGroups(allPropRows()).length;
+  $('#propsCount').textContent = n ? n : '';
+}
+
+// Hit rates for props we don't have yet (free: saved box scores).
+async function loadForms(groups) {
+  const need = groups.map(g => g.first).filter(r => r.point != null && !PROPS.asked.has(formKey(r)));
+  if (!need.length) return;
+  need.forEach(r => PROPS.asked.add(formKey(r)));
+  for (let i = 0; i < need.length; i += 1000) {
+    const items = need.slice(i, i + 1000).map(r => ({ key: formKey(r), sport_key: r.sport_key, player: r.player,
+      market: r.market, point: r.point, home: r.home_team, away: r.away_team }));
+    try {
+      const res = await (await fetch('/api/form', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items }) })).json();
+      Object.assign(PROPS.forms, res.forms || {});
+    } catch (e) { /* hit rates are extra; the prices still show */ }
+  }
+  if (!$('#propsView').hidden) renderProps(true);
+  if ($('#betModal').open && PROPS.openRow) fillHitRates(PROPS.openRow);
+}
+
+// "6/15": how often the side went over (or under) the line, colored by how often.
+function hitChip(label, b, side) {
+  if (!b || !b.games) return '';
+  const n = side === 'Under' ? b.under : b.over;
+  const rate = n / b.games;
+  return `<span class="hit ${rate >= 0.6 ? 'up' : rate <= 0.4 ? 'down' : ''}" title="${esc(side)} in ${n} of ${b.games} games (average ${b.avg})">${esc(label)} <b>${n}/${b.games}</b></span>`;
+}
+
+function hitChips(f, side) {
+  return `${hitChip('L5', f.last5, side)}${hitChip('L10', f.last10, side)}${hitChip('L15', f.last15, side)}` +
+    `${hitChip('Season', f.season, side)}${f.vs ? hitChip('vs ' + nick(f.vs.opp), f.vs, side) : ''}`;
+}
+
+// The last 15 games as bars, oldest on the left, with the line across them.
+function formBars(f) {
+  if (!f || !f.recent || !f.recent.length || f.line == null) return '';
+  const games = f.recent.slice().reverse();
+  const top = Math.max(f.line, ...games.map(g => g.value)) * 1.15 || 1;
+  return `<div class="pbars" aria-label="Last ${games.length} games">${games.map(g =>
+    `<i class="${g.value > f.line ? 'up' : 'down'}" style="height:${Math.max(4, g.value / top * 100).toFixed(0)}%"
+      title="${esc(g.date)} ${g.home ? 'vs' : '@'} ${esc(g.opp)}: ${g.value}"></i>`).join('')}
+    <em style="bottom:${(f.line / top * 100).toFixed(0)}%"></em></div>`;
+}
+
+const SRC_NAMES = { parlayapi: 'ParlayAPI', odds_api: 'The Odds API', therundown: 'TheRundown' };
+
+function renderProps(keepScroll) {
+  const groups = propGroups(allPropRows());
+  const uniq = arr => [...new Map(arr.map(x => [x[0], x])).values()];
+  fillSelect($('#prLeague'), uniq(groups.map(g => [g.first.sport_key, g.first.sport])), 'All leagues');
+  const lg = $('#prLeague').value;
+  const inLeague = groups.filter(g => !lg || g.first.sport_key === lg);
+  fillSelect($('#prGame'), uniq(inLeague.map(g => [g.first.event_id, `${g.first.event}, ${when(g.first.start)}`])), 'All games');
+  const game = $('#prGame').value;
+  const inGame = inLeague.filter(g => !game || g.first.event_id === game);
+  fillSelect($('#prStat'), uniq(inGame.map(g => [g.first.market_label, g.first.market_label])).sort((a, b) => a[1].localeCompare(b[1])), 'All stats');
+  const stat = $('#prStat').value, q = $('#prSearch').value.trim(), key = $('#prSort').value;
+  const hit = g => {
+    const f = PROPS.forms[formKey(g.first)], b = f && f.last15;
+    return b && b.games ? (g.pick.outcome === 'Under' ? b.under : b.over) / b.games : -1;
+  };
+  const list = inGame.filter(g => (!stat || g.first.market_label === stat) && (!q || g.sides.some(r => Calc.matchesSearch(r, q)))
+    && (!$('#prValue').checked || g.pick.ev > 0));
+  list.sort((a, b) => key === 'ev' ? b.pick.ev - a.pick.ev : key === 'chance' ? chance(b.likely) - chance(a.likely)
+    : key === 'hit' ? hit(b) - hit(a) : key === 'name' ? a.first.player.localeCompare(b.first.player)
+    : a.first.start.localeCompare(b.first.start) || a.first.player.localeCompare(b.first.player));
+  const shown = list.slice(0, 400);
+  PROPS.flat = [];
+  $('#prShown').textContent = groups.length
+    ? `${list.length} of ${groups.length} props${list.length > shown.length ? `, showing the first ${shown.length}` : ''}` : '';
+  $('#prList').innerHTML = shown.map(g => {
+    const r = g.first, f = PROPS.forms[formKey(r)];
+    const sides = g.sides.map(sr => {
+      PROPS.flat.push(sr);
+      const tags = [sr === g.pick && sr.ev > 0 ? 'Best value' : '', sr === g.likely && g.sides.length > 1 ? 'Likelier' : ''].filter(Boolean);
+      return `<button class="pside${sr === g.pick ? ' pick' : ''}" data-pi="${PROPS.flat.length - 1}">
+        <span class="pside-top"><b>${esc(sr.outcome)}${sr.point != null ? ' ' + sr.point : ''}</b><span class="o">${sr.american}</span></span>
+        <span>${pct(chance(sr), 0)} chance · <span class="${sr.ev > 0 ? 'up' : 'down'}">${signed(sr.ev)}</span></span>
+        ${tags.length ? `<em>${tags.join(' · ')}</em>` : ''}</button>`;
+    }).join('');
+    const side = g.pick.outcome === 'Under' ? 'Under' : 'Over';
+    const hits = f && f.line != null
+      ? `<div class="phits"><span class="muted small">${side} hit:</span>${hitChips(f, side)}<span class="muted small">avg ${f.last15.avg}, last 15</span></div>`
+      : (!f && r.point != null && !PROPS.asked.has(formKey(r)) ? '<div class="phits muted small">Hit rates loading…</div>' : '');
+    return `<div class="prop">
+      <div class="pwho">${avatarFor(r)}<div><b>${esc(r.player)}</b><span>${esc(r.event)}, ${when(r.start)}</span>${injTag(r)}</div></div>
+      <div class="pstat"><b>${esc(r.market_label)}</b>${r.point != null ? `<span class="pline">${r.point}</span>` : ''}
+        <small class="muted">${esc(SRC_NAMES[r.odds_source] || '')}</small></div>
+      <div class="psides">${sides}</div>
+      <div class="pform">${hits}${formBars(f)}</div>
+    </div>`;
+  }).join('');
+  $('#prEmpty').innerHTML = !groups.length
+    ? '<h3>No player props scanned yet</h3><p>Tick <b>Player props</b> next to Scan in Find bets, or load them for chosen games in <b>More bets</b>. Every prop you scan shows up here.</p>'
+    : !list.length ? '<h3>No props match these filters</h3><p>Try another player, game or stat.</p>' : '';
+  $('#prEmpty').hidden = !$('#prEmpty').innerHTML;
+  $('#prFilters').hidden = !groups.length;
+  renderPropsCount();
+  if (!keepScroll) { loadImages(); loadStats(); loadForms(groups); }
+}
+
+// The hit-rate box in a prop's pop-up.
+function fillHitRates(r) {
+  const box = $('#bmHit');
+  if (!box) return;
+  const f = PROPS.forms[formKey(r)];
+  if (!f) {
+    box.innerHTML = PROPS.asked.has(formKey(r)) ? '' : '<p class="muted small">Loading hit rates…</p>';
+    if (!PROPS.asked.has(formKey(r))) loadForms([{ first: r }]);
+    return;
+  }
+  const side = r.outcome === 'Under' ? 'Under' : 'Over';
+  box.innerHTML = `<h3>Hit rate at ${r.point}</h3>
+    <div class="phits">${hitChips(f, side)}</div>
+    <p class="muted small">${esc(side)} ${r.point} in his last 5, 10 and 15 games, this season${f.vs ? ` and against the ${esc(nick(f.vs.opp))}` : ''}. Average ${f.last15.avg} ${esc(f.stat)} over the last 15${f.home_avg != null ? ` (home ${f.home_avg}, away ${f.away_avg ?? '–'})` : ''}.</p>
+    ${formBars(f)}`;
+}
+
+['#prSearch', '#prLeague', '#prGame', '#prStat', '#prSort', '#prValue'].forEach(sel => $(sel).addEventListener('input', () => renderProps(true)));
+$('#prList').addEventListener('click', e => {
+  const b = e.target.closest('.pside');
+  if (b) openBet(PROPS.flat[+b.dataset.pi]);
+});
+
 ['#list', '#mList'].forEach(id => {
   $(id).addEventListener('click', e => {
     const b = e.target.closest('.bet');
@@ -1000,7 +1165,8 @@ function renderMoreScan() {
   const btn = $('#mScan');
   const tooMany = games.length > MORE_MAX_GAMES;
   btn.disabled = !games.length || !markets.length || tooMany;
-  const cost = state.cfg.demo ? '' : `<small>up to ${games.length * markets.length} credits</small>`;
+  const cost = state.cfg.demo ? '' : state.cfg.parlay
+    ? `<small>up to ${games.length * markets.length} credits, ParlayAPI's first</small>` : `<small>up to ${games.length * markets.length} credits</small>`;
   btn.innerHTML = !games.length ? 'Pick games' : !markets.length ? 'Pick bet types'
     : tooMany ? `Pick ${MORE_MAX_GAMES} games or fewer`
     : `Scan ${games.length} game${games.length > 1 ? 's' : ''}${cost}`;
@@ -1021,10 +1187,13 @@ async function moreScan() {
       .concat(res.rows.map(r => ({ ...r, scanned_at: at })));
     res.rows.forEach(r => delete STATS.known[statKey(r)]);   // fresh odds: fresh stats
     saveMore();
+    if (res.parlay_usage && res.parlay_usage.remaining != null) state.parlayUsage = res.parlay_usage;
     showCredits(res.quota);
-    setMoreStatus(`${res.count} bets loaded for ${games.length} game${games.length > 1 ? 's' : ''}.` +
+    setMoreStatus(`${res.count} bets loaded for ${games.length} game${games.length > 1 ? 's' : ''}` +
+      ((res.sources || []).length ? ` (from ${res.sources.map(x => SRC_NAMES[x] || x).join(' and ')})` : '') + '.' +
       (res.errors.length ? ` Some games couldn't be loaded: ${res.errors.join('; ')}` : ''), !!res.errors.length && !res.count);
     renderMore();
+    renderPropsCount();
   } catch (e) {
     setMoreStatus(e.message, true);
   } finally {
@@ -1339,7 +1508,7 @@ async function logTrack() {
 }
 
 /* ---------------- Sidebar menu and pages ---------------- */
-const PAGES = { find: '#findPage', picks: '#picksView', wagers: '#wagersView', bot: '#botView' };
+const PAGES = { find: '#findPage', props: '#propsView', picks: '#picksView', wagers: '#wagersView', bot: '#botView' };
 
 function openMenu() {
   $('#sidebar').hidden = false;
@@ -1380,6 +1549,7 @@ function showPage(page) {
   if (page === 'picks') { renderPicks(); checkResults(); }
   if (page === 'bot') loadBot(true);
   if (page === 'wagers') loadWagers();
+  if (page === 'props') renderProps();
 }
 
 $('#menuBtn').onclick = openMenu;

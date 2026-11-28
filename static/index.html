@@ -45,6 +45,7 @@
       <button class="close" id="sideClose" aria-label="Close menu">×</button>
     </div>
     <button class="side-item" data-page="find" aria-current="page"><span class="ico" aria-hidden="true">🔎</span><span>Find bets<small>Main lines and more bets</small></span></button>
+    <button class="side-item" data-page="props"><span class="ico" aria-hidden="true">👤</span><span>All props <span class="count" id="propsCount"></span><small>Every player prop scanned, with hit rates</small></span></button>
     <button class="side-item" data-page="picks"><span class="ico" aria-hidden="true">★</span><span>My picks <span class="count" id="sideCount"></span><small>Bets you saved, open and settled</small></span></button>
     <button class="side-item" data-page="wagers"><span class="ico" aria-hidden="true">💵</span><span>My wagers<small>Log what you bet and won or lost</small></span></button>
     <button class="side-item" data-chat><span class="ico" aria-hidden="true">💬</span><span>Chat<small>Ask about bets, picks and your record</small></span></button>
@@ -72,6 +73,7 @@
       <div class="scan-actions">
         <label class="toggle source" id="sourceWrap" hidden>Odds from
           <select id="source" title="Where main-line odds come from">
+            <option value="auto" hidden>Smart: cheapest first</option>
             <option value="therundown">TheRundown (free)</option>
             <option value="parlayapi" hidden>ParlayAPI (free credits)</option>
             <option value="odds_api">The Odds API (uses credits)</option>
@@ -196,6 +198,30 @@
         <div><h4>Value</h4><p>Market win chance × decimal odds − 1. A value of +5% means the bet returns about $5 per $100 on average over many bets like it. Most bets land below zero because of the margin. <b>Market + stats agree</b> marks bets where both opinions say the chance is higher than the price implies.</p></div>
       </div>
     </details>
+    </div>
+
+    <!-- All props: every scanned player prop on one page, both sides, with hit rates -->
+    <div id="propsView" hidden>
+      <h2 class="page-title">All props</h2>
+      <p class="more-intro">Every player prop from your scans and More bets, both sides side by side. The hit rates count how often the player went over this line in his last 5, 10 and 15 games, this season and against tonight's opponent (from saved box scores: free). Click a side for its full details.</p>
+      <div class="filters" id="prFilters">
+        <label class="grow">Search <input id="prSearch" type="search" autocomplete="off" placeholder="Player, team or stat, e.g. Jokic reb"></label>
+        <label>League <select id="prLeague"></select></label>
+        <label>Game <select id="prGame"></select></label>
+        <label>Stat <select id="prStat"></select></label>
+        <label>Sort by
+          <select id="prSort">
+            <option value="start">Game time</option>
+            <option value="ev">Best value</option>
+            <option value="chance">Most likely to win</option>
+            <option value="hit">Hit rate, last 15</option>
+            <option value="name">Player name</option>
+          </select></label>
+        <label class="toggle"><input type="checkbox" id="prValue"> Value bets only</label>
+      </div>
+      <div class="muted small" id="prShown"></div>
+      <div class="prop-list" id="prList"></div>
+      <div class="empty" id="prEmpty" hidden></div>
     </div>
 
     <!-- My picks: saved bets and how they turned out -->

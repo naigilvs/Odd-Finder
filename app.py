@@ -79,8 +79,32 @@ MARKET_LABELS = {
     "player_anytime_td": "Anytime touchdown", "player_double_double": "Double-double",
     "player_triple_double": "Triple-double", "player_goal_scorer_anytime": "Anytime goal",
     "batter_home_runs": "Home runs",
+    "player_points_rebounds_assists": "Pts + reb + ast", "player_points_rebounds": "Pts + reb",
+    "player_points_assists": "Pts + ast", "player_rebounds_assists": "Reb + ast",
+    "player_blocks": "Blocks", "player_steals": "Steals", "player_blocks_steals": "Blocks + steals",
+    "player_turnovers": "Turnovers", "player_goals": "Goals", "player_total_saves": "Goalie saves",
+    "player_blocked_shots": "Blocked shots", "player_power_play_points": "Power-play points",
+    "player_pass_tds": "Passing TDs", "player_pass_completions": "Pass completions",
+    "player_pass_attempts": "Pass attempts", "player_pass_interceptions": "Interceptions thrown",
+    "player_rush_attempts": "Rush attempts", "player_rush_reception_yds": "Rush + receiving yards",
+    "batter_rbis": "RBIs", "batter_runs_scored": "Runs scored", "batter_hits_runs_rbis": "Hits + runs + RBIs",
+    "pitcher_outs": "Pitcher outs", "pitcher_hits_allowed": "Hits allowed",
+}
+# More player props (More bets): combos and other stats FanDuel offers, by league.
+EXTRA_PROPS = {
+    "basketball_nba": ["player_points_rebounds_assists", "player_points_rebounds", "player_points_assists",
+                       "player_rebounds_assists", "player_blocks", "player_steals", "player_blocks_steals", "player_turnovers"],
+    "basketball_ncaab": ["player_points_rebounds_assists", "player_threes"],
+    "icehockey_nhl": ["player_goals", "player_assists", "player_total_saves", "player_blocked_shots", "player_power_play_points"],
+    "americanfootball_nfl": ["player_pass_tds", "player_pass_completions", "player_pass_attempts", "player_pass_interceptions",
+                             "player_rush_attempts", "player_rush_reception_yds"],
+    "baseball_mlb": ["batter_rbis", "batter_runs_scored", "batter_hits_runs_rbis", "pitcher_outs", "pitcher_hits_allowed"],
 }
 PROP_EVENTS_PER_SPORT = 8      # caps API usage when props are turned on
+PROP_REUSE_MINUTES = 60        # props scanned this recently are reused instead of paid for again
+PARLAY_MAIN_FLOOR = 150        # below this many ParlayAPI credits, main lines come from TheRundown (props keep the rest)
+PARLAY_PROPS_FLOOR = 10
+ODDS_API_FLOOR = 5             # leave a few Odds API credits for a single check
 
 # ---- "More bets": loaded one game at a time (about 1 credit per bet type per game)
 MORE_MAX_GAMES = 10
@@ -126,6 +150,8 @@ def more_groups(sport):
          "markets": PERIOD_MARKETS.get(family, [])},
         {"key": "props", "label": "Player props (over/under)", "hint": "Points, yards, strikeouts and more",
          "markets": PROP_MARKETS.get(sport, [])},
+        {"key": "extra", "label": "More player props", "hint": "Pts + reb + ast and other combos, blocks, steals, goals, TDs, saves…",
+         "markets": EXTRA_PROPS.get(sport, [])},
         {"key": "yesno", "label": "Yes/no player props", "hint": "Anytime touchdown, double-double, home run…",
          "markets": YES_NO_MARKETS.get(sport, [])},
         {"key": "milestones", "label": "Milestone player lines (15+, 20+…)", "hint": "The same props at other numbers, like LeBron 15+ points",
@@ -309,24 +335,105 @@ def fetch_events(sport, target, include_props):
     return events
 
 
-def add_props(sport, target, events):
-    """Player props for the next 48 hours' games, from The Odds API (these cost credits)."""
+def add_props(sport, target, events, reuse=(), smart=False):
+    """Player props for the next 48 hours' games (these cost credits). Games in `reuse` were
+    scanned in the last hour and are skipped (their saved props are kept). With `smart`,
+    each game's props come from ParlayAPI first and The Odds API only for what it lacked."""
+    if DEMO:
+        return
     props = PROP_MARKETS.get(sport)
     if not props:
         return
-    books = books_param(target)
     soon = datetime.now(timezone.utc) + timedelta(hours=48)
-    upcoming = [e for e in events if parse_time(e["commence_time"]) < soon
-                and not e["id"].startswith(("rd_", "pa_"))][:PROP_EVENTS_PER_SPORT]   # rd_/pa_: not on The Odds API's list
+    upcoming = [e for e in events if parse_time(e["commence_time"]) < soon and e["id"] not in reuse][:PROP_EVENTS_PER_SPORT]
+    pa_ids = parlay_ids(sport, upcoming) if smart else {}
     for ev in upcoming:
+        extra, src, _ = load_markets(sport, target, ev["id"], pa_ids.get(ev["id"]), props, smart)
+        if extra:
+            merge_bookmakers(ev, extra.get("bookmakers", []))
+            ev.setdefault("prop_src", {}).update(src)
+
+
+def parlay_ids(sport, events):
+    """ParlayAPI's id for each of these games (a free list, matched by teams and start time)."""
+    out = {ev["id"]: ev["pa_id"] for ev in events if ev.get("pa_id")}
+    need = [ev for ev in events if ev["id"] not in out]
+    if not need or not PARLAY_KEY or DEMO or sport not in parlay.SPORTS:
+        return out
+    try:
+        theirs = [dict(e, pa_id=e["id"]) for e in parlay.list_events(PARLAY_KEY, sport)]
+    except parlay.ParlayError:
+        return out
+    games = [{"id": ev["id"], "commence_time": ev["commence_time"], "home_team": ev["home_team"],
+              "away_team": ev["away_team"]} for ev in need]
+    rundown.match_ids(theirs, games)
+    ours = {g["id"] for g in games}
+    out.update({e["id"]: e["pa_id"] for e in theirs if e["id"] in ours})
+    return out
+
+
+def odds_api_markets(sport, target, eid, markets):
+    """Bet types for one game from The Odds API: (event or None, note). A bet type the league
+    doesn't offer can reject the whole request (free), so then each is tried on its own."""
+    def fetch(mkts):
+        return api_get(f"/sports/{sport}/events/{eid}/odds", bookmakers=books_param(target),
+                       markets=",".join(mkts), oddsFormat="decimal")
+    try:
+        return fetch(markets), None
+    except ApiError as e:
+        if "HTTP 422" not in str(e) or len(markets) == 1:
+            return None, str(e)
+    event, skipped = None, []
+    for m in markets:
         try:
-            extra = api_get(
-                f"/sports/{sport}/events/{ev['id']}/odds", bookmakers=books,
-                markets=",".join(props), oddsFormat="decimal",
-            )
+            part = fetch([m])
         except ApiError:
+            skipped.append(market_label(m))
             continue
-        merge_bookmakers(ev, extra.get("bookmakers", []))
+        if event is None:
+            event = part
+        else:
+            merge_bookmakers(event, part.get("bookmakers", []))
+    return event, (f"Not offered for this game: {', '.join(skipped)}" if skipped else None)
+
+
+def load_markets(sport, target, eid, pa_id, markets, smart=True):
+    """Bet types for one game, as cheaply as possible: ParlayAPI first (when `smart` and its
+    credits allow), then The Odds API only for the bet types where ParlayAPI had no price
+    from the target book. Returns (event or None, {bet type: source}, note)."""
+    event, src, todo, note = None, {}, list(markets), None
+    pa_left = parlay.usage.get("remaining")
+    if smart and pa_id and PARLAY_KEY and not DEMO and (pa_left is None or pa_left > PARLAY_PROPS_FLOOR + len(markets)):
+        try:
+            pev = parlay.event_markets(PARLAY_KEY, sport, pa_id, markets, target)
+            good = parlay.target_has(pev, target)
+            for b in pev.get("bookmakers", []):        # bet types it lacked come whole from The Odds API
+                b["markets"] = [m for m in b["markets"] if m["key"] in good]
+            pev["bookmakers"] = [b for b in pev.get("bookmakers", []) if b["markets"]]
+            if good:
+                event = dict(pev, id=eid)
+                src.update({m: "parlayapi" for m in good})
+            todo = [m for m in markets if m not in good]
+        except parlay.ParlayError as e:
+            note = str(e)
+    left = _quota.get("remaining")
+    if todo and not str(eid).startswith(("rd_", "pa_")) and (left is None or float(left) > ODDS_API_FLOOR + len(todo)):
+        oev, note2 = odds_api_markets(sport, target, eid, todo)
+        if oev:
+            if event is None:
+                event = oev
+            else:
+                merge_bookmakers(event, oev.get("bookmakers", []))
+            src.update({m: "odds_api" for m in todo})
+        note = note2 or note
+    elif todo and left is not None and float(left) <= ODDS_API_FLOOR + len(todo):
+        note = f"The Odds API has only {int(float(left))} credits left, so some bet types weren't loaded"
+    if event:
+        for b in event.get("bookmakers", []):          # milestone lines group with their main line
+            for m in b.get("markets", []):
+                m["key"] = milestone_key(m["key"])
+        src = {milestone_key(k): v for k, v in src.items()}
+    return event, src, note
 
 
 def sport_title(sport):
@@ -349,6 +456,36 @@ def fetch_events_free(sport, target, include_props):
     if include_props:
         add_props(sport, target, events)
     return events
+
+
+def fetch_events_auto(sport, target, include_props, reuse=()):
+    """Main lines from the cheapest source that works for this league: ParlayAPI (about 10
+    books, 3 credits) while it has credits to spare, then TheRundown (free daily points, 2 other
+    books), then The Odds API. Props: ParlayAPI first per game, The Odds API for what it lacked."""
+    tries, errors = [], []
+    pa_left = parlay.usage.get("remaining")
+    if PARLAY_KEY and sport in parlay.SPORTS and (pa_left is None or pa_left > PARLAY_MAIN_FLOOR):
+        tries.append(("ParlayAPI", lambda: fetch_events_parlay(sport, target, False)))
+    rd_left = rundown.usage.get("remaining")
+    if RUNDOWN_KEY and sport in rundown.SPORT_IDS and (rd_left is None or rd_left > 500):
+        tries.append(("TheRundown", lambda: fetch_events_free(sport, target, False)))
+    if API_KEY:
+        tries.append(("The Odds API", lambda: fetch_events(sport, target, False)))
+    for name, fn in tries:
+        try:
+            events = fn()
+        except (ApiError, rundown.RundownError, parlay.ParlayError) as e:
+            errors.append(f"{name}: {e}")
+            continue
+        if not events and name != tries[-1][0]:
+            errors.append(f"{name}: no games")
+            continue
+        for ev in events:
+            ev.setdefault("source", "odds_api")
+        if include_props:
+            add_props(sport, target, events, reuse, smart=True)
+        return events
+    raise ApiError("; ".join(errors) or "no odds source is set up")
 
 
 def fetch_events_parlay(sport, target, include_props):
@@ -378,55 +515,41 @@ def list_games(sport):
             for e in events if parse_time(e["commence_time"]) > now]
 
 
-def run_more_scan(target, sport, event_ids, markets):
-    """More bets: load the chosen bet types for the chosen games, one game at a time."""
+def run_more_scan(target, sport, event_ids, markets, smart=True):
+    """More bets: load the chosen bet types for the chosen games, one game at a time. With
+    `smart`, each game's bet types come from ParlayAPI first and The Odds API only for the
+    ones where it had no price from the target book."""
     now = datetime.now(timezone.utc)
-    rows, errors = [], []
-
-    def fetch(eid, mkts):
-        ev = api_get(f"/sports/{sport}/events/{eid}/odds", bookmakers=books_param(target),
-                     markets=",".join(mkts), oddsFormat="decimal")
-        for b in ev.get("bookmakers", []):                # milestone lines group with their main line
-            for m in b.get("markets", []):
-                m["key"] = milestone_key(m["key"])
-        return ev
+    rows, errors, sources = [], [], set()
+    pa_ids = {}
+    if smart and PARLAY_KEY and not DEMO and sport in parlay.SPORTS:
+        try:
+            games = [g for g in api_get(f"/sports/{sport}/events") if g["id"] in set(event_ids)]   # free
+            pa_ids = parlay_ids(sport, games)
+        except ApiError:
+            pass
 
     def one(eid):
         if DEMO:
             try:
-                return demo_more_event(sport, eid, markets), None
+                return demo_more_event(sport, eid, markets), {}, None
             except ApiError as e:
-                return None, str(e)
-        try:
-            return fetch(eid, markets), None
-        except ApiError as e:
-            if "HTTP 422" not in str(e) or len(markets) == 1:
-                return None, str(e)
-        # A bet type this league doesn't support can reject the whole request (no credits
-        # are charged for that), so try each bet type on its own and keep what works.
-        event, skipped = None, []
-        for m in markets:
-            try:
-                part = fetch(eid, [m])
-            except ApiError:
-                skipped.append(market_label(m))
-                continue
-            if event is None:
-                event = part
-            else:
-                merge_bookmakers(event, part.get("bookmakers", []))
-        note = f"Not offered for this game: {', '.join(skipped)}" if skipped else None
-        return event, (note if event is None else None)
+                return None, {}, str(e)
+        return load_markets(sport, target, eid, pa_ids.get(eid), markets, smart)
 
     with ThreadPoolExecutor(max_workers=4) as pool:
-        for ev, err in pool.map(one, event_ids):
+        for ev, src, err in pool.map(one, event_ids):
             if err:
                 errors.append(err)
-            elif ev and ev.get("bookmakers") and parse_time(ev["commence_time"]) > now:
-                rows.extend(analyze_event(ev, target, 1))
+            if ev and ev.get("bookmakers") and parse_time(ev["commence_time"]) > now:
+                for r in analyze_event(ev, target, 1):
+                    r["odds_source"] = src.get(r["market"], "odds_api")
+                    sources.add(r["odds_source"])
+                    rows.append(r)
     rows.sort(key=lambda r: r["ev"], reverse=True)
     return {"book": TARGET_BOOKS[target], "demo": DEMO, "generated": now.isoformat(),
-            "count": len(rows), "rows": rows, "errors": errors, "quota": _quota}
+            "count": len(rows), "rows": rows, "errors": errors, "quota": _quota,
+            "parlay_usage": parlay.usage, "sources": sorted(sources)}
 
 
 def merge_bookmakers(event, extra_books):
@@ -841,11 +964,36 @@ def closing_scan_once(now=None):
     return done
 
 
-def keep_saved_props(target, sports, rows, include_props, now=None):
+def prop_forms(items):
+    """Hit rates for props, like BettingPros' prop pages: each item {key, sport_key, player, market,
+    point, home, away} gets the player's last 5/10/15/20 games, this season and against tonight's
+    opponent, counted against the line, from the saved box scores (free)."""
+    out = {}
+    for it in items:
+        sport, player = it.get("sport_key"), it.get("player")
+        if sport not in props_stats.SPORTS or not player:
+            continue
+        games = chatbot._player_games(sport, props_stats.name_key(player))
+        team = games[0][1]["team"] if games else None
+        home, away = it.get("home") or "", it.get("away") or ""
+        opp = away if team and stats.same_team_strict(team, home) else home if team and stats.same_team_strict(team, away) else None
+        point = it.get("point")
+        try:
+            point = float(point) if point is not None else None
+        except (TypeError, ValueError):
+            point = None
+        f = chatbot.player_form(sport, player, it.get("market"), point, opp)
+        if f:
+            out[str(it.get("key"))] = f
+    return out
+
+
+def keep_saved_props(target, sports, rows, include_props, now=None, reuse=None):
     """A scan without player props (free odds, the chat's refresh, automatic scans) would
     replace those leagues' saved results and lose props you scanned with credits. Keep the
-    saved props for games that haven't started, marked with when they were scanned."""
-    if include_props:
+    saved props for games that haven't started, marked with when they were scanned. A scan
+    with props keeps only those of games it reused (`reuse`: scanned in the last hour)."""
+    if include_props and not reuse:
         return rows
     now = (now or datetime.now(timezone.utc)).isoformat()
     saved = SCANS.load(target)["results"]
@@ -854,7 +1002,8 @@ def keep_saved_props(target, sports, rows, include_props, now=None):
     for sport in sports:
         league = saved.get(sport) or {}
         for r in league.get("rows", []):
-            if r.get("player") and r.get("start", "") > now and (r["event_id"], r["market"], r["selection"]) not in have:
+            if r.get("player") and r.get("start", "") > now and (r["event_id"], r["market"], r["selection"]) not in have \
+                    and (not include_props or r["event_id"] in reuse):
                 kept.append(dict(r, scanned_at=r.get("scanned_at") or league.get("at")))
     return rows + kept
 
@@ -1038,7 +1187,7 @@ def ai_facts(message, page_facts):
             if not f:
                 continue
             if "stat" in f:
-                lines.append(f"{who} {f['stat']}: last 5 avg {f['last5']['avg']}, last 10 avg {f['last10']['avg']}, last 20 avg {f['last20']['avg']}; "
+                lines.append(f"{who} {f['stat']}: last 5 avg {f['last5']['avg']}, last 10 avg {f['last10']['avg']}, last 15 avg {f['last15']['avg']}, this season avg {f['season']['avg']}; "
                              f"recent games: " + ", ".join(str(g["value"]) for g in f["recent"][:10]))
             elif "record" in f:
                 lines.append(f"{who} last {len(f['games'])} games: {f['record']}, scoring {f['for']} and allowing {f['against']} on average.")
@@ -1108,13 +1257,38 @@ def chat_answer(message, context=None):
     return p
 
 
+def fresh_props(target, sports, now=None):
+    """Games whose props were scanned in the last PROP_REUSE_MINUTES: no need to pay again."""
+    now_ms = (now or datetime.now(timezone.utc)).timestamp() * 1000
+    saved = SCANS.load(target)["results"] if SCANS else {}
+    out = set()
+    for sport in sports:
+        league = saved.get(sport) or {}
+        for r in league.get("rows", []):
+            at = r.get("scanned_at") or league.get("at") or 0
+            if r.get("player") and now_ms - at < PROP_REUSE_MINUTES * 60000:
+                out.add(r["event_id"])
+    return out
+
+
 def run_scan(target, sports, include_props, min_books, source="odds_api"):
     now = datetime.now(timezone.utc)
     rows, errors, failed = [], [], []
+    auto = source == "auto" and not DEMO
     free = source == "therundown" and RUNDOWN_KEY and not DEMO
     pa = source == "parlayapi" and PARLAY_KEY and not DEMO
-    fetch = fetch_events_free if free else fetch_events_parlay if pa else fetch_events
-    used = "therundown" if free else "parlayapi" if pa else "odds_api"
+    reuse = fresh_props(target, sports, now) if include_props and not DEMO else set()
+    used = "auto" if auto else "therundown" if free else "parlayapi" if pa else "odds_api"
+
+    def fetch(sport, target, include_props):
+        if DEMO:                                   # made-up odds and props, never a paid request
+            return fetch_events(sport, target, include_props)
+        if auto:
+            return fetch_events_auto(sport, target, include_props, reuse)
+        events = (fetch_events_free if free else fetch_events_parlay if pa else fetch_events)(sport, target, False)
+        if include_props:
+            add_props(sport, target, events, reuse, smart=False)
+        return events
 
     def one(sport):
         try:
@@ -1132,13 +1306,15 @@ def run_scan(target, sports, include_props, min_books, source="odds_api"):
                     continue  # skip games already underway; live odds move too fast
                 for r in analyze_event(ev, target, min_books):
                     # where the main-line odds came from (props always come from The Odds API)
-                    r["odds_source"] = ev["source"] if ev.get("source") in ("therundown", "parlayapi") and not r.get("player") else "odds_api"
+                    r["odds_source"] = ((ev.get("prop_src") or {}).get(r["market"], "odds_api") if r.get("player")
+                                        else ev.get("source") if ev.get("source") in ("therundown", "parlayapi") else "odds_api")
                     rows.append(r)
     rows.sort(key=lambda r: r["ev"], reverse=True)
     return {
         "book": TARGET_BOOKS[target], "demo": DEMO, "generated": now.isoformat(),
         "count": len(rows), "rows": rows, "errors": errors, "failed": failed, "quota": _quota,
-        "source": used, "rundown_usage": rundown.usage, "parlay_usage": parlay.usage,
+        "source": used, "rundown_usage": rundown.usage, "parlay_usage": parlay.usage, "reused_props": sorted(reuse),
+        "sources": sorted({r["odds_source"] for r in rows}),
     }
 
 
@@ -1404,7 +1580,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _post(self):
         path = urllib.parse.urlparse(self.path).path
-        if path not in ("/api/images", "/api/stats", "/api/picks", "/api/track", "/api/saved-scans", "/api/wagers", "/api/injuries", "/api/chat", "/api/autoscan", "/api/ai"):
+        if path not in ("/api/images", "/api/stats", "/api/picks", "/api/track", "/api/saved-scans", "/api/wagers", "/api/injuries", "/api/chat", "/api/autoscan", "/api/ai", "/api/form"):
             return self.send_json({"error": "Not found"}, 404)
         length = int(self.headers.get("Content-Length") or 0)
         if length > 20_000_000:          # room for a full browser copy of saved scans
@@ -1435,6 +1611,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"error": "Unknown action"}, 400)
         items = body.get("items", [])
         items = [i for i in items if isinstance(i, dict)] if isinstance(items, list) else []
+        if path == "/api/form":
+            return self.send_json({"forms": prop_forms(items[:3000])})
         if path == "/api/images":
             found, pending = IMAGES.get(items)
             return self.send_json({"images": found, "pending": pending})
@@ -1579,7 +1757,7 @@ class Handler(BaseHTTPRequestHandler):
                 source = q.get("source", ["odds_api"])[0]
                 result = run_scan(target, sports, props, min_books, source)
                 ok = [x for x in sports if x not in result.get("failed", [])]   # a failed league keeps its last odds
-                result["rows"] = keep_saved_props(target, ok, result["rows"], props)
+                result["rows"] = keep_saved_props(target, ok, result["rows"], props, reuse=set(result.get("reused_props") or []))
                 if ok:
                     SCANS.save_main(target, ok, result["rows"])
                 self.send_json(result)

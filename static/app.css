@@ -601,3 +601,36 @@
   .searchbar[hidden] { display: none; }
   .searchbar input { flex: 1 1 320px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; color: var(--chalk); font: 15px var(--body); }
   .searchbar input:focus { border-color: var(--amber); outline: none; }
+  /* All props: every scanned player prop, both sides, hit rates and last-15 bars */
+  #prFilters .grow { flex: 1 1 240px; }
+  #prFilters .grow input { width: 100%; }
+  .prop-list { border-top: 1px solid var(--line); }
+  .prop { display: grid; grid-template-columns: minmax(0, 1.6fr) 130px minmax(0, 1.7fr) minmax(0, 1.9fr); gap: 16px;
+          align-items: center; padding: 12px 6px; border-bottom: 1px solid var(--line); }
+  .pwho { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .pwho b { display: block; font-weight: 600; font-size: 16px; }
+  .pwho span { display: block; color: var(--slate); font-size: 13px; }
+  .pstat b { display: block; font-size: 14px; }
+  .pstat .pline { display: block; font: 600 22px var(--display); color: var(--chalk); }
+  .psides { display: flex; gap: 8px; }
+  .pside { flex: 1 1 0; min-width: 0; text-align: left; background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+           padding: 8px 10px; color: var(--chalk); font: 13px var(--body); cursor: pointer; display: flex; flex-direction: column; gap: 2px; }
+  .pside:hover { border-color: var(--slate); }
+  .pside.pick { border-color: var(--amber); }
+  .pside-top { display: flex; justify-content: space-between; gap: 6px; font-size: 14px; }
+  .pside .o { font-weight: 600; }
+  .pside em { font-style: normal; font-size: 11px; color: var(--amber); }
+  .phits { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 6px; }
+  .hit { font-size: 12px; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--slate); white-space: nowrap; }
+  .hit b { color: var(--chalk); }
+  .hit.up { border-color: var(--turf); } .hit.up b { color: var(--turf); }
+  .hit.down { border-color: #ff6b6f; } .hit.down b { color: #ff6b6f; }
+  .pbars { position: relative; display: flex; align-items: flex-end; gap: 3px; height: 44px; padding-top: 2px; }
+  .pbars i { flex: 1 1 0; border-radius: 2px 2px 0 0; background: #ff6b6f; opacity: .85; }
+  .pbars i.up { background: var(--turf); }
+  .pbars em { position: absolute; left: 0; right: 0; border-top: 1px dashed var(--chalk); opacity: .7; }
+  .bm-hit .pbars { height: 64px; max-width: 420px; }
+  @media (max-width: 860px) {
+    .prop { grid-template-columns: 1fr 100px; }
+    .psides, .pform { grid-column: 1 / -1; }
+  }

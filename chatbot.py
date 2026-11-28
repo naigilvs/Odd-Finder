@@ -724,36 +724,58 @@ def log_unknown(message):
 
 # --------------------------------------------------------------------------- recent form
 
-def player_form(sport, player, market, line=None):
-    """A player's recent games for one stat: last 5/10/20 values, averages, how often over
-    `line`, and home vs away. None if the stat or player isn't in the saved box scores."""
+_GAMES_BY_PLAYER = {}     # sport -> (box scores seen, {player key: [(date, player row, home?, opponent, season)], newest first})
+
+
+def _player_games(sport, key):
+    """A player's saved games, newest first (indexed once per box-score update: fast for many props)."""
+    store = props_stats.LIVE[sport].store
+    seen = _GAMES_BY_PLAYER.get(sport)
+    if not seen or seen[0] != len(store.games):
+        idx = {}
+        for g in list(store.games.values()):
+            for pl in g["players"]:
+                if pl.get("min", 0) > 0:
+                    home = pl["team"] == g["home"]
+                    idx.setdefault(_key(pl["name"]), []).append((g["date"], pl, home, g["away"] if home else g["home"], g.get("season")))
+        for games in idx.values():
+            games.sort(key=lambda x: x[0], reverse=True)
+        seen = _GAMES_BY_PLAYER[sport] = (len(store.games), idx)
+    return seen[1].get(key, [])
+
+
+def player_form(sport, player, market, line=None, opp=None):
+    """A player's recent games for one stat: last 5/10/15/20 and this season (values, averages,
+    how often over `line`), against `opp`, and home vs away. None if the stat or player isn't
+    in the saved box scores."""
     cfg = props_stats.SPORTS.get(sport)
-    stat = cfg and cfg["markets"].get(market)
+    stat = cfg and cfg["markets"].get((market or "").replace("alternate_", "", 1))
     if not stat:
         return None
-    key = _key(player)
-    games = []
-    for g in props_stats.LIVE[sport].store.games.values():
-        for pl in g["players"]:
-            if _key(pl["name"]) == key and pl.get("min", 0) > 0:
-                games.append((g["date"], pl[stat], pl["team"] == g["home"], g["home"] if pl["team"] != g["home"] else g["away"]))
+    games = [(d, pl[stat], h, o, se) for d, pl, h, o, se in _player_games(sport, _key(player)) if stat in pl]
     if not games:
         return None
-    games.sort(reverse=True)
-    vals = [v for _, v, _, _ in games]
+    vals = [v for _, v, _, _, _ in games]
 
-    def block(n):
-        xs = vals[:n]
-        out = {"games": len(xs), "avg": round(sum(xs) / len(xs), 1)}
+    def block(xs):
+        out = {"games": len(xs), "avg": round(sum(xs) / len(xs), 1) if xs else None}
         if line is not None:
             out["over"] = sum(1 for x in xs if x > line)
+            out["under"] = sum(1 for x in xs if x < line)
         return out
-    home = [v for _, v, h, _ in games[:20] if h]
-    away = [v for _, v, h, _ in games[:20] if not h]
-    return {"stat": cfg["labels"][stat], "line": line, "last5": block(5), "last10": block(10), "last20": block(20),
-            "recent": [{"date": d[:10], "value": v, "home": h, "opp": o} for d, v, h, o in games[:10]],
-            "home_avg": round(sum(home) / len(home), 1) if home else None,
-            "away_avg": round(sum(away) / len(away), 1) if away else None}
+    season = games[0][4]
+    home = [v for _, v, h, _, _ in games[:20] if h]
+    away = [v for _, v, h, _, _ in games[:20] if not h]
+    out = {"stat": cfg["labels"][stat], "line": line, "last5": block(vals[:5]), "last10": block(vals[:10]),
+           "last15": block(vals[:15]), "last20": block(vals[:20]),
+           "season": block([v for _, v, _, _, se in games if se == season]),
+           "recent": [{"date": d[:10], "value": v, "home": h, "opp": o} for d, v, h, o, _ in games[:15]],
+           "home_avg": round(sum(home) / len(home), 1) if home else None,
+           "away_avg": round(sum(away) / len(away), 1) if away else None}
+    if opp:
+        vs = [v for _, v, _, o, _ in games if stats.same_team_strict(o, opp)][:10]
+        out["vs"] = dict(block(vs), opp=opp)
+    return out
 
 
 def team_form(sport, team):

@@ -139,9 +139,15 @@ def parse_nfl(data):
 SPORTS = {
     "basketball_nba": {"path": "basketball/nba", "parse": parse_nba,
                        "markets": {"player_points": "pts", "player_rebounds": "reb",
-                                   "player_assists": "ast", "player_threes": "3pm"},
-                       "labels": {"pts": "points", "reb": "rebounds", "ast": "assists", "3pm": "3-pointers"},
-                       "min_line": {"pts": 4.5, "reb": 1.5, "ast": 1.5, "3pm": 0.5}, "context": True},
+                                   "player_assists": "ast", "player_threes": "3pm",
+                                   "player_points_rebounds_assists": "pra", "player_points_rebounds": "pr",
+                                   "player_points_assists": "pa", "player_rebounds_assists": "ra"},
+                       "labels": {"pts": "points", "reb": "rebounds", "ast": "assists", "3pm": "3-pointers",
+                                  "pra": "points + rebounds + assists", "pr": "points + rebounds",
+                                  "pa": "points + assists", "ra": "rebounds + assists"},
+                       "min_line": {"pts": 4.5, "reb": 1.5, "ast": 1.5, "3pm": 0.5, "pra": 9.5, "pr": 7.5, "pa": 6.5, "ra": 3.5},
+                       "combos": {"pra": ("pts", "reb", "ast"), "pr": ("pts", "reb"), "pa": ("pts", "ast"), "ra": ("reb", "ast")},
+                       "context": True},
     "icehockey_nhl": {"path": "hockey/nhl", "parse": parse_nhl,
                       "markets": {"player_points": "pts", "player_shots_on_goal": "sog"},
                       "labels": {"pts": "points", "sog": "shots on goal"},
@@ -153,6 +159,15 @@ SPORTS = {
                                         "recyds": "receiving yards", "rec": "receptions"},
                              "min_line": {"passyds": 150.5, "rushyds": 20.5, "recyds": 15.5, "rec": 1.5}},
 }
+
+
+def add_combos(sport, players):
+    """Combined stats (points + rebounds + assists…) from each player's own numbers."""
+    for combo, parts in SPORTS[sport].get("combos", {}).items():
+        for pl in players:
+            if combo not in pl and all(k in pl for k in parts):
+                pl[combo] = sum(pl[k] for k in parts)
+    return players
 
 
 def fetch_box(sport, event_id):
@@ -172,7 +187,7 @@ def fetch_box(sport, event_id):
             if attempt == 3:
                 raise
             time.sleep(3 * 2 ** attempt)
-    return cfg["parse"](json.loads(body))
+    return add_combos(sport, cfg["parse"](json.loads(body)))
 
 
 class BoxScoreStore:
@@ -183,6 +198,8 @@ class BoxScoreStore:
             self.games = json.loads(self.file.read_text())
         except (OSError, ValueError):
             self.games = {}          # event id -> {"date", "season", "home", "away", "players": [...]}
+        for g in self.games.values():                # older saved games: add combined stats
+            add_combos(sport, g.get("players", []))
 
     def save(self):
         stats.DATA_DIR.mkdir(exist_ok=True)

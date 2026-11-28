@@ -707,7 +707,8 @@ function formAnswer(bet, wantAll) {
     if (!list.length) return '';
     return list.map(([, f]) => {
       const ov = blk => f.line != null && blk.over != null ? `, over ${f.line} in ${blk.over} of ${blk.games}` : '';
-      return `<b>${esc(bet.player)}, ${esc(f.stat)}:</b> last 5 avg ${f.last5.avg}${ov(f.last5)}; last 10 avg ${f.last10.avg}${ov(f.last10)}; last 20 avg ${f.last20.avg}${ov(f.last20)}.` +
+      return `<b>${esc(bet.player)}, ${esc(f.stat)}:</b> last 5 avg ${f.last5.avg}${ov(f.last5)}; last 10 avg ${f.last10.avg}${ov(f.last10)}; last 15 avg ${(f.last15 || f.last20).avg}${ov(f.last15 || f.last20)}` +
+        (f.season && f.season.games ? `; this season avg ${f.season.avg}${ov(f.season)}` : '') + '.' +
         (f.home_avg != null && f.away_avg != null ? ` Home ${f.home_avg}, away ${f.away_avg}.` : '') +
         (wantAll ? `<br><span class="muted small">Recent: ${f.recent.map(g => `${g.value} ${g.home ? 'vs' : '@'} ${esc(shortTeam(g.opp))}`).join(', ')}</span>` : '');
     }).join('<br>');

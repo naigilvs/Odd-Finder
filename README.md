@@ -52,6 +52,17 @@ With a free TheRundown key in `config.json` (`"therundown_key": "..."`; sign up 
 
 Limits of the free plan: FanDuel is compared with only **DraftKings and BetMGM** (no Pinnacle), odds can be up to 5 minutes old, and there are no player props or alternate lines. So value and confidence are rougher than with The Odds API, and the **Books needed** filter drops to 2 when the free source is chosen. FanDuel's lines sometimes appear on TheRundown only close to game day. If **Player props** is ticked, props still come from The Odds API and use credits; **More bets** always uses The Odds API. Leagues TheRundown doesn't cover for free (e.g. tennis) say so in the scan message. Choose **The Odds API (uses credits)** for the sharper comparison.
 
+## Smart: every odds source, cheapest first
+
+**Odds from → Smart: cheapest first** (the default when a free source is set up) uses all the odds sources together to spend as few credits as possible:
+
+- **Main lines**, league by league: ParlayAPI (about 10 books, 3 of its monthly credits) while it has more than 150 credits left, otherwise TheRundown (free daily points), otherwise The Odds API. If one fails, the next is tried.
+- **Player props**, game by game: ParlayAPI first. The Odds API is asked only for the bet types where ParlayAPI had no FanDuel price (its FanDuel props fill in as the game gets close), so a game it covers fully uses no Odds API credits.
+- **Props scanned in the last hour are reused**, not paid for again, when you scan the same leagues.
+- **More bets** works the same way: ParlayAPI first for each game, The Odds API for the rest.
+
+The status line after a scan says which sources were used. Each bet remembers where its odds came from (shown on All props and in Bot results' **By odds source** table).
+
 ## Main lines from ParlayAPI (free credits)
 
 With a free ParlayAPI key in `config.json` (`"parlay_key": "..."`; sign up at parlay-api.com, no card), **ParlayAPI (free credits)** appears in the **Odds from** menu. Its free plan has 1,000 credits a month. A scan loads one league's moneylines, spreads and totals for every game, comparing FanDuel with about 9 other sportsbooks (DraftKings, BetMGM, Caesars, BetRivers, Bovada, Fanatics, Hard Rock, bet365 and Novig, a no-margin exchange that counts a bit more), for **3 credits a league**. So that's about 330 league scans a month, with far more books than TheRundown's 2, but no Pinnacle. The credits left this month show under the Scan button. Games are matched to The Odds API's game list (free), so ids, names, saved picks and results stay the same. It covers the NBA, NHL, NFL, MLB, college football and basketball, MLS, the Champions League and the big European soccer leagues.
@@ -104,7 +115,7 @@ Player props also get a stats opinion where it has proven itself (`props_stats.p
 
 | League | Used | Not used |
 |---|---|---|
-| NBA | points (+3.1%), rebounds (+3.1%), assists (+3.0%) | 3-pointers |
+| NBA | points (+3.1%), rebounds (+3.1%), assists (+3.0%), pts + reb + ast (+2.7%), pts + reb (+2.6%), pts + ast (+3.5%), reb + ast (+3.4%) | 3-pointers |
 | NHL | points (+3.7%), shots on goal (+3.2%) | |
 | NFL | rushing yards (+3.1%), receiving yards (+2.3%), receptions (+2.5%) | passing yards |
 
@@ -113,6 +124,10 @@ Player props also get a stats opinion where it has proven itself (`props_stats.p
 For the NBA, NHL and NFL the page checks ESPN's free injury report (refreshed at most every 20 minutes; ESPN has none for soccer). A player prop whose player is listed gets a warning tag on its row (red for **Out**, injured reserve or suspended; amber for **Doubtful**, **Questionable** or **Day-To-Day**) and lower confidence: Out drops it to Low, Doubtful or Questionable lowers it a step or two. The bet's pop-up shows the player's status and ESPN's note, and game bets (moneyline, spread, total) list both teams' injured players. Injury news is a warning only: it isn't part of the chance of success, because it hasn't been tested against past results. NHL starting goalies aren't on the report.
 
 The bot results tracker also keeps each bet's **starting price** (the odds when the bot first saw it) next to the latest one, so line movement and closing prices can be measured once a few weeks of data have built up.
+
+## All props
+
+**All props** in the menu shows every player prop you've scanned (from Find bets and More bets) on one page: one row per player, stat and line, with **both sides** side by side (price, chance of success, value; the best-value side is outlined, the likelier side is marked). Each row also has hit rates like BettingPros' prop pages: how often the player went over the line in his **last 5, 10 and 15 games, this season and against tonight's opponent** (green 60%+, red 40% or less), the average, and bars for his last 15 games with the line across them. Filter by league, game, stat or search; sort by game time, value, chance, last-15 hit rate or name. Click a side for its full details; the details of any player prop show the same hit rates. Hit rates come from the saved box scores, so they're free. The chat's recent-form answers include the last 15 games and this season too.
 
 ## Search
 
@@ -125,7 +140,7 @@ Find bets and More bets show **one side per bet** (not both the Over and the Und
 - **Best value** (default): the side that's the better deal at FanDuel's price, sorted by value.
 - **Most likely to win:** the side the bot gives the higher chance of success, sorted by chance. Bets whose price pays less than their chance is worth get a **⚠ Poor price** tag: likely to win, but losing money over many bets.
 
-The **Only when best value and most likely agree** filter keeps only bets where both tabs choose the same side. Each bet's pop-up lists the **other side** (tap to open it), and both sides are still tracked in Bot results, which has a matching **Pick and favorite agree** option. More bets also has **Milestone player lines (15+, 20+…)**: FanDuel's alternate prop lines like LeBron 15+ points, for the games you pick (credits, like other props). In More bets, **One pick per bet** keeps the best line and one side of each bet.
+The **Only when best value and most likely agree** filter keeps only bets where both tabs choose the same side. Each bet's pop-up lists the **other side** (tap to open it), and both sides are still tracked in Bot results, which has a matching **Pick and favorite agree** option. More bets also has **More player props**: NBA points + rebounds + assists, points + rebounds, points + assists, rebounds + assists, blocks, steals, blocks + steals and turnovers; NHL goals, assists, goalie saves, blocked shots and power-play points; NFL passing TDs, completions, attempts, interceptions, rush attempts and rush + receiving yards; MLB RBIs, runs, hits + runs + RBIs, pitcher outs and hits allowed. The NBA combos also get a stats opinion (they pass the same honest test as points, rebounds and assists). And **Milestone player lines (15+, 20+…)**: FanDuel's alternate prop lines like LeBron 15+ points, for the games you pick (credits, like other props). In More bets, **One pick per bet** keeps the best line and one side of each bet.
 
 ## No qualifying picks
 When none of the bets scanned in the current tab has positive value with at least medium confidence, Find bets says **No qualifying picks right now** above the list. The list still shows everything, best value first; sitting out is a fine choice.
