@@ -438,13 +438,9 @@ function betRow(r, i, which) {
         ? `<em class="poorprice" title="Likely to win, but FanDuel's price pays less than the chance is worth: about ${money(-r.ev * 100)} lost per $100 over many bets like this">⚠ Poor price</em>` : ''}</div></div>
       <div class="type">${esc(r.market_label)}<span class="when">${esc(r.sport)}, ${when(r.start)}</span></div>
       <div class="odds">${r.american}<small>${r.decimal.toFixed(2)}</small></div>
-      <div class="probs" title="Compared with ${esc(r.books_used.join(', '))}">
-        <div class="chance"><b>${pct(chance(r), 0)}</b> chance of success</div>
-        ${confBadge(r)}<br>
-        Market <b>${pct(r.fair_prob)}</b>
-        <div class="meter"><i style="width:${(r.fair_prob * 100).toFixed(1)}%"></i><em style="left:${(r.book_prob * 100).toFixed(1)}%"></em></div>
-        ${statLine(r)}<br>
-        Price implies ${pct(r.book_prob)}${r.sharp ? ' <span class="tag-sharp">incl. sharp books</span>' : ''}
+      <div class="probs" title="Compared with ${esc(r.books_used.join(', '))}. Price implies ${pct(r.book_prob)}.">
+        <div class="chance"><b>${pct(chance(r), 0)}</b> chance ${confBadge(r)}</div>
+        <div class="probs-sub">Market ${pct(r.fair_prob, 0)} · ${statLine(r)}</div>
       </div>
       <div class="ev ${r.ev > 0 ? 'pos' : 'neg'}">${signed(r.ev)}<small>value</small></div>
     </div>`;
@@ -470,9 +466,9 @@ function confBadge(r) {
 
 function statLine(r) {
   const s = statOf(r);
-  if (!s) return '<span class="muted">Stats loading…</span>';
-  if (s.prob == null) return `<span class="muted" title="${esc(s.reason || '')}">Stats not available</span>`;
-  return `Stats <b class="${s.prob > r.book_prob ? 'up' : 'down'}">${pct(s.prob)}</b>`;
+  if (!s) return '<span class="muted">stats loading…</span>';
+  if (s.prob == null) return `<span class="muted" title="${esc(s.reason || '')}">no stats</span>`;
+  return `Stats <b class="${s.prob > r.book_prob ? 'up' : 'down'}">${pct(s.prob, 0)}</b>`;
 }
 
 function formLine(r) {
@@ -509,7 +505,7 @@ async function loadInjuries() {
     rows.forEach(r => { if (!(statKey(r) in INJ.known)) INJ.known[statKey(r)] = {}; });
   } catch (e) { /* injury news is optional */ }
   INJ.busy = false;
-  if (changed) { renderTabs(); renderResults(); if (!$('#moreView').hidden) renderMore(); if (!$('#propsView').hidden) renderProps(true); }
+  if (changed) { renderTabs(); renderResults(); if (!$('#moreView').hidden) renderMore(); if (!$('#propsView').hidden) renderProps(true); if (!$('#playerView').hidden) renderPlayer(); }
 }
 
 function injTag(r) {
@@ -556,7 +552,7 @@ async function loadStats(fromTimer) {
     if (res.pending) STATS.timer = setTimeout(() => loadStats(true), 5000);
   } catch (e) { /* stats are optional; the market numbers still show */ }
   STATS.busy = false;
-  if (changed) { renderTabs(); renderResults(); if (!$('#moreView').hidden) renderMore(); if (!$('#propsView').hidden) renderProps(true); }
+  if (changed) { renderTabs(); renderResults(); if (!$('#moreView').hidden) renderMore(); if (!$('#propsView').hidden) renderProps(true); if (!$('#playerView').hidden) renderPlayer(); }
 }
 
 async function loadAccuracy() {
@@ -942,7 +938,7 @@ function openBet(r) {
 const betFromRow = el => (el.dataset.list === 'more' ? more.shown : state.shown)[+el.dataset.i];
 
 /* ---------------- All props: every scanned player prop, both sides, with hit rates ---------------- */
-const PROPS = { forms: {}, asked: new Set(), flat: [] };
+const PROPS = { forms: {}, asked: new Set(), flat: [], shownGroups: [], view: localStorage.getItem('oddfinder.propsView') || 'cards' };
 const formKey = r => `${r.sport_key}|${r.market.replace(/^alternate_/, '')}|${r.player}|${r.point}|${r.event_id}`;
 const SIDE_ORDER = ['Over', 'Yes', 'Under', 'No'];
 const allPropRows = () => Object.values(state.results).flatMap(v => v.rows).concat(more.rows).filter(r => r.player);
@@ -982,6 +978,7 @@ async function loadForms(groups) {
     } catch (e) { /* hit rates are extra; the prices still show */ }
   }
   if (!$('#propsView').hidden) renderProps(true);
+  if (!$('#playerView').hidden) renderPlayer();
   if ($('#betModal').open && PROPS.openRow) fillHitRates(PROPS.openRow);
 }
 
@@ -999,12 +996,12 @@ function hitChips(f, side) {
 }
 
 // The last 15 games as bars, oldest on the left, with the line across them.
-function formBars(f) {
+function formBars(f, side = 'Over') {
   if (!f || !f.recent || !f.recent.length || f.line == null) return '';
   const games = f.recent.slice().reverse();
   const top = Math.max(f.line, ...games.map(g => g.value)) * 1.15 || 1;
   return `<div class="pbars" aria-label="Last ${games.length} games">${games.map(g =>
-    `<i class="${g.value > f.line ? 'up' : 'down'}" style="height:${Math.max(4, g.value / top * 100).toFixed(0)}%"
+    `<i class="${(side === 'Under' ? g.value < f.line : g.value > f.line) ? 'up' : 'down'}" style="height:${Math.max(4, g.value / top * 100).toFixed(0)}%"
       title="${esc(g.date)} ${g.home ? 'vs' : '@'} ${esc(g.opp)}: ${g.value}"></i>`).join('')}
     <em style="bottom:${(f.line / top * 100).toFixed(0)}%"></em></div>`;
 }
@@ -1033,14 +1030,17 @@ function renderProps(keepScroll) {
     : a.first.start.localeCompare(b.first.start) || a.first.player.localeCompare(b.first.player));
   const shown = list.slice(0, 400);
   PROPS.flat = [];
+  PROPS.shownGroups = shown;
+  document.querySelectorAll('#prView button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === PROPS.view)));
+  $('#prList').className = PROPS.view === 'cards' ? 'prop-cards' : 'prop-list';
   $('#prShown').textContent = groups.length
     ? `${list.length} of ${groups.length} props${list.length > shown.length ? `, showing the first ${shown.length}` : ''}` : '';
-  $('#prList').innerHTML = shown.map(g => {
+  $('#prList').innerHTML = PROPS.view === 'cards' ? shown.map(propCard).join('') : shown.map((g, gi) => {
     const r = g.first, f = PROPS.forms[formKey(r)];
     const sides = g.sides.map(sr => {
       PROPS.flat.push(sr);
       const tags = [sr === g.pick && sr.ev > 0 ? 'Best value' : '', sr === g.likely && g.sides.length > 1 ? 'Likelier' : ''].filter(Boolean);
-      return `<button class="pside${sr === g.pick ? ' pick' : ''}" data-pi="${PROPS.flat.length - 1}">
+      return `<button class="pside${sr === g.pick ? ' is-pick' : ''}" data-pi="${PROPS.flat.length - 1}">
         <span class="pside-top"><b>${esc(sr.outcome)}${sr.point != null ? ' ' + sr.point : ''}</b><span class="o">${sr.american}</span></span>
         <span>${pct(chance(sr), 0)} chance · <span class="${sr.ev > 0 ? 'up' : 'down'}">${signed(sr.ev)}</span></span>
         ${tags.length ? `<em>${tags.join(' · ')}</em>` : ''}</button>`;
@@ -1050,11 +1050,11 @@ function renderProps(keepScroll) {
       ? `<div class="phits"><span class="muted small">${side} hit:</span>${hitChips(f, side)}<span class="muted small">avg ${f.last15.avg}, last 15</span></div>`
       : (!f && r.point != null && !PROPS.asked.has(formKey(r)) ? '<div class="phits muted small">Hit rates loading…</div>' : '');
     return `<div class="prop">
-      <div class="pwho">${avatarFor(r)}<div><b>${esc(r.player)}</b><span>${esc(r.event)}, ${when(r.start)}</span>${injTag(r)}</div></div>
+      <div class="pwho" data-gi="${gi}" role="button" tabindex="0" title="Open ${esc(r.player)}'s prop page">${avatarFor(r)}<div><b>${esc(r.player)}</b><span>${esc(r.event)}, ${when(r.start)}</span>${injTag(r)}</div></div>
       <div class="pstat"><b>${esc(r.market_label)}</b>${r.point != null ? `<span class="pline">${r.point}</span>` : ''}
         <small class="muted">${esc(SRC_NAMES[r.odds_source] || '')}</small></div>
       <div class="psides">${sides}</div>
-      <div class="pform">${hits}${formBars(f)}</div>
+      <div class="pform">${hits}${formBars(f, side)}</div>
     </div>`;
   }).join('');
   $('#prEmpty').innerHTML = !groups.length
@@ -1080,14 +1080,171 @@ function fillHitRates(r) {
   box.innerHTML = `<h3>Hit rate at ${r.point}</h3>
     <div class="phits">${hitChips(f, side)}</div>
     <p class="muted small">${esc(side)} ${r.point} in his last 5, 10 and 15 games, this season${f.vs ? ` and against the ${esc(nick(f.vs.opp))}` : ''}. Average ${f.last15.avg} ${esc(f.stat)} over the last 15${f.home_avg != null ? ` (home ${f.home_avg}, away ${f.away_avg ?? '–'})` : ''}.</p>
-    ${formBars(f)}`;
+    ${formBars(f, side)}
+    <button class="linkbtn" id="bmPlayer" type="button">Open ${esc(r.player)}'s prop page →</button>`;
+  $('#bmPlayer').onclick = () => openPlayer(r);
 }
 
 ['#prSearch', '#prLeague', '#prGame', '#prStat', '#prSort', '#prValue'].forEach(sel => $(sel).addEventListener('input', () => renderProps(true)));
 $('#prList').addEventListener('click', e => {
   const b = e.target.closest('.pside');
-  if (b) openBet(PROPS.flat[+b.dataset.pi]);
+  if (b) return openBet(PROPS.flat[+b.dataset.pi]);
+  const who = e.target.closest('[data-gi]');
+  if (who) openPlayer(PROPS.shownGroups[+who.dataset.gi].first);
 });
+$('#prList').addEventListener('keydown', e => {
+  const who = e.target.closest('[data-gi]');
+  if (who && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openPlayer(PROPS.shownGroups[+who.dataset.gi].first); }
+});
+document.querySelectorAll('#prView button').forEach(b => b.onclick = () => {
+  PROPS.view = b.dataset.v;
+  localStorage.setItem('oddfinder.propsView', PROPS.view);
+  renderProps(true);
+});
+
+// A prop as a card: photo, stat, big line, both prices, the bot's side and the last-15 hit rate.
+function propCard(g, gi) {
+  const r = g.first, f = PROPS.forms[formKey(r)], pick = g.pick;
+  const side = pick.outcome === 'Under' ? 'Under' : 'Over';
+  const o = g.sides.find(x => x.outcome === 'Over' || x.outcome === 'Yes'), u = g.sides.find(x => x.outcome === 'Under');
+  const b = f && f.last15, n = b && b.games ? (side === 'Under' ? b.under : b.over) : null;
+  return `<div class="pcard${pick.ev > 0 ? ' value' : ''}" data-gi="${gi}" role="button" tabindex="0" aria-label="Open ${esc(r.player)}, ${esc(r.market_label)} ${r.point ?? ''}">
+    ${injTag(r)}
+    <div class="pc-who">${avatarFor(r)}<b>${esc(r.player)}</b><span>${esc(r.event)}</span><span>${when(r.start)}</span></div>
+    <div class="pc-box"><small>${esc(r.market_label)}</small><b>${r.point ?? (o ? o.outcome : '')}</b>
+      <span>${o ? `${esc(o.outcome === 'Yes' ? 'Yes' : 'O')} ${o.american}` : ''}${o && u ? ' | ' : ''}${u ? `U ${u.american}` : ''}</span></div>
+    <div class="pc-foot">
+      <div><small>Pick</small><b class="${side === 'Under' ? 'down' : 'up'}">${esc(pick.outcome)}</b></div>
+      <div><small>Chance</small><b>${pct(chance(pick), 0)}</b></div>
+      <div><small>Value</small><b class="${pick.ev > 0 ? 'up' : 'down'}">${signed(pick.ev, 0)}</b></div>
+      <div><small>L15</small><b class="${n == null ? '' : n / b.games >= 0.6 ? 'up' : n / b.games <= 0.4 ? 'down' : ''}">${n == null ? '–' : `${n}/${b.games}`}</b></div>
+    </div>
+  </div>`;
+}
+
+/* ---------------- Player prop page: one player's scanned props, key numbers, hit-rate chart, game log ---------------- */
+const PLAYER = { event: null, player: null, key: null, range: 'L15' };
+const groupKey = r => `${r.market}|${r.point ?? ''}`;
+const abbr = t => nick(t || '').slice(0, 3).toUpperCase();
+
+function openPlayer(r, key) {
+  if (!r || !r.player) return;
+  if ($('#betModal').open) $('#betModal').close();
+  Object.assign(PLAYER, { event: r.event_id, player: r.player, key: key || groupKey(r), range: 'L15' });
+  showPage('player');
+}
+
+function playerGroups() {
+  return propGroups(allPropRows().filter(r => r.event_id === PLAYER.event && r.player === PLAYER.player))
+    .sort((a, b) => a.first.market_label.localeCompare(b.first.market_label) || (a.first.point ?? 0) - (b.first.point ?? 0));
+}
+
+// The games a hit-rate range covers, newest first.
+function rangeGames(f, range) {
+  if (!f) return [];
+  if (range === 'Season') return f.season_games || [];
+  if (range === 'vs') return f.vs_games || [];
+  return (f.recent || []).slice(0, +range.slice(1));
+}
+
+// Big bars: each game's value, opponent and date, with the line across them.
+function bigBars(games, line, side = 'Over') {
+  if (!games.length) return '<p class="muted">No games in this range.</p>';
+  const list = games.slice().reverse(), AREA = 170, LABELS = 36;
+  const top = Math.max(line ?? 0, ...list.map(g => g.value)) * 1.15 || 1;
+  return `<div class="bigbars">
+    ${line != null ? `<div class="bb-line" style="bottom:${(LABELS + line / top * AREA).toFixed(0)}px"><span>${line}</span></div>` : ''}
+    ${list.map(g => `<div class="bb" title="${esc(g.date)} ${g.home ? 'vs' : '@'} ${esc(g.opp)}: ${g.value}">
+      <div class="bb-area"><b>${g.value}</b><i class="${line == null ? '' : g.value === line ? 'push' : (side === 'Under' ? g.value < line : g.value > line) ? 'up' : 'down'}" style="height:${Math.max(3, g.value / top * 100).toFixed(0)}%"></i></div>
+      <small>${g.home ? 'vs' : '@'} ${esc(abbr(g.opp))}</small><small>${esc(g.date.slice(5).replace('-', '/'))}</small></div>`).join('')}
+  </div>`;
+}
+
+function playerNotes(g, f) {
+  const r = g.first, pick = g.pick, s = statOf(pick) || {}, notes = [];
+  const inj = (injOf(r) || {}).player;
+  if (inj) notes.push(`<span class="inj ${inj.level}">⚠ ${esc(inj.status)}</span> ${esc(inj.comment || 'On the injury report.')}`);
+  if (s.expected_stat != null && r.point != null)
+    notes.push(`The stats expect about <b>${s.expected_stat}</b> ${esc(s.stat_name)}, ${s.expected_stat > r.point ? 'over' : s.expected_stat < r.point ? 'under' : 'right at'} the ${r.point} line.`);
+  if (s.rest === 'back-to-back' || s.rest === '3 in 4 nights') notes.push(`His team is on a <b>${esc(s.rest)}</b> schedule, which usually means a little less: the stats count it.`);
+  else if (s.rest === 'rested') notes.push('His team has had <b>3+ days off</b>.');
+  if (s.role) notes.push(`Plays as a <b>${esc(s.role)}</b>; the stats count how this opponent defends that role.`);
+  if (g.sides.length > 1 && g.pick !== g.likely)
+    notes.push(`Best value is the <b>${esc(g.pick.outcome)}</b> (${signed(g.pick.ev)}), but the <b>${esc(g.likely.outcome)}</b> is likelier (${pct(chance(g.likely), 0)}).`);
+  else if (g.sides.length > 1) notes.push(`The <b>${esc(pick.outcome)}</b> is both the better value and the likelier side.`);
+  if (f && f.vs && f.vs.games) notes.push(`Against the ${esc(nick(f.vs.opp))}: average ${f.vs.avg} in his last ${f.vs.games} game${f.vs.games > 1 ? 's' : ''} against them.`);
+  if (f && f.home_avg != null && f.away_avg != null) notes.push(`Home average ${f.home_avg}, away ${f.away_avg} (last 20).`);
+  if (r.odds_source) notes.push(`Odds from ${esc(SRC_NAMES[r.odds_source] || r.odds_source)}, compared with ${r.books_used.length} other sportsbooks.`);
+  return notes;
+}
+
+function renderPlayer() {
+  const groups = playerGroups();
+  if (!groups.length) {
+    $('#plBody').innerHTML = '<div class="empty"><h3>This player\'s props aren\'t loaded any more</h3><p>The game may have started, or a new scan replaced them.</p></div>';
+    return;
+  }
+  const g = groups.find(x => groupKey(x.first) === PLAYER.key) || groups[0];
+  PLAYER.key = groupKey(g.first);
+  const r = g.first, f = PROPS.forms[formKey(r)], pick = g.pick;
+  const side = pick.outcome === 'Under' ? 'Under' : 'Over';
+  const byOutcome = o => g.sides.find(x => x.outcome === o);
+  const ranges = [['L5', 'L5'], ['L10', 'L10'], ['L15', 'L15'], ['Season', 'Season']].concat(f && f.vs && f.vs.games ? [['vs', 'vs ' + nick(f.vs.opp)]] : []);
+  if (!ranges.some(([k]) => k === PLAYER.range)) PLAYER.range = 'L15';
+  const games = rangeGames(f, PLAYER.range);
+  const hits = games.filter(x => side === 'Under' ? x.value < r.point : x.value > r.point).length;
+  const avg = games.length ? (games.reduce((a, x) => a + x.value, 0) / games.length).toFixed(1) : '–';
+  const rangeName = PLAYER.range === 'Season' ? 'this season' : PLAYER.range === 'vs' ? `against the ${f && f.vs ? nick(f.vs.opp) : 'opponent'}` : `the last ${games.length}`;
+  PROPS.flat = g.sides.slice();
+  $('#plBody').innerHTML = `
+    <div class="pl-head">
+      <div class="pl-who">${avatarFor(r)}<div><h2>${esc(r.player)}</h2><span>${esc(r.event)} · ${when(r.start)} · ${esc(r.sport)}</span>${injTag(r)}</div></div>
+    </div>
+    <div class="pl-tabs" role="tablist">${groups.map(x => {
+      const o = x.sides.find(y => y.outcome === 'Over' || y.outcome === 'Yes'), u = x.sides.find(y => y.outcome === 'Under');
+      return `<button role="tab" data-k="${esc(groupKey(x.first))}" aria-selected="${x === g}">
+        <b>${x.first.point != null ? x.first.point + ' ' : ''}${esc(x.first.market_label)}</b>
+        <small>${o ? `O ${o.american}` : ''}${o && u ? ' | ' : ''}${u ? `U ${u.american}` : ''}</small></button>`;
+    }).join('')}</div>
+    <div class="pl-kpis">
+      <div><small>Line</small><b>${r.point ?? '–'}</b><span>${esc(r.market_label)}</span></div>
+      <div><small>Bot's side</small><b class="${side === 'Under' ? 'down' : 'up'}">${esc(pick.outcome)}</b><span>best value</span></div>
+      <div><small>Chance</small><b>${pct(chance(pick), 0)}</b><span>${esc(pick.outcome)} hits</span></div>
+      <div><small>Value</small><b class="${pick.ev > 0 ? 'up' : 'down'}">${signed(pick.ev)}</b><span>at ${pick.american}</span></div>
+      <div><small>Confidence</small><b>${confidence(pick).label}</b><span>how sure the bot is</span></div>
+      <div><small>Hit rate L15</small><b>${f && f.last15 && f.last15.games ? `${side === 'Under' ? f.last15.under : f.last15.over}/${f.last15.games}` : '–'}</b><span>${esc(side)} ${r.point ?? ''}</span></div>
+    </div>
+    <div class="pl-sides">${g.sides.map((sr, i) => `<button class="pside${sr === pick ? ' is-pick' : ''}" data-pi="${i}">
+      <span class="pside-top"><b>${esc(sr.outcome)}${sr.point != null ? ' ' + sr.point : ''}</b><span class="o">${sr.american}</span></span>
+      <span>${pct(chance(sr), 0)} chance · <span class="${sr.ev > 0 ? 'up' : 'down'}">${signed(sr.ev)}</span> value · full details →</span></button>`).join('')}</div>
+    <div class="pl-grid">
+      <section class="pl-card">
+        <div class="pl-card-head"><h3>Prop analysis</h3>
+          <div class="pills" role="group" aria-label="Games">${ranges.map(([k, l]) => `<button data-range="${k}" aria-pressed="${k === PLAYER.range}">${esc(l)}</button>`).join('')}</div></div>
+        ${f ? `<p class="pl-sum">The <b>${esc(side)}</b> hit <b class="${games.length && hits / games.length >= 0.6 ? 'up' : games.length && hits / games.length <= 0.4 ? 'down' : ''}">${hits}/${games.length}</b> in ${esc(rangeName)} at a line of ${r.point}. Average ${avg}.</p>
+          ${bigBars(games, r.point, side)}` : `<p class="muted">${r.point == null ? 'No line to compare with for this prop.' : 'Loading his past games…'}</p>`}
+      </section>
+      <aside class="pl-card"><h3>Notes</h3><ul class="pl-notes">${playerNotes(g, f).map(n => `<li>${n}</li>`).join('') || '<li class="muted">Nothing special about this one.</li>'}</ul></aside>
+    </div>
+    ${f && games.length ? `<section class="pl-card"><h3>Game log</h3><table class="pl-log"><thead><tr><th>Date</th><th>Opponent</th><th>${esc(f.stat)}</th><th>vs ${r.point}</th></tr></thead><tbody>
+      ${games.map(x => `<tr><td>${esc(x.date)}</td><td>${x.home ? 'vs' : '@'} ${esc(x.opp)}</td><td><b>${x.value}</b></td>
+        <td class="${x.value === r.point ? '' : (side === 'Under' ? x.value < r.point : x.value > r.point) ? 'up' : 'down'}">${x.value > r.point ? 'Over' : x.value < r.point ? 'Under' : 'Push'}</td></tr>`).join('')}
+    </tbody></table></section>` : ''}`;
+  loadImages();
+  if (!f && r.point != null) loadForms(groups);
+  loadStats();
+}
+
+$('#plBack').onclick = () => showPage('props');
+$('#plBody').addEventListener('click', e => {
+  const tab = e.target.closest('.pl-tabs button');
+  if (tab) { PLAYER.key = tab.dataset.k; renderPlayer(); return; }
+  const rg = e.target.closest('[data-range]');
+  if (rg) { PLAYER.range = rg.dataset.range; renderPlayer(); return; }
+  const sd = e.target.closest('.pside');
+  if (sd) openBet(PROPS.flat[+sd.dataset.pi]);
+});
+
 
 ['#list', '#mList'].forEach(id => {
   $(id).addEventListener('click', e => {
@@ -1508,7 +1665,7 @@ async function logTrack() {
 }
 
 /* ---------------- Sidebar menu and pages ---------------- */
-const PAGES = { find: '#findPage', props: '#propsView', picks: '#picksView', wagers: '#wagersView', bot: '#botView' };
+const PAGES = { find: '#findPage', props: '#propsView', player: '#playerView', picks: '#picksView', wagers: '#wagersView', bot: '#botView' };
 
 function openMenu() {
   $('#sidebar').hidden = false;
@@ -1550,6 +1707,7 @@ function showPage(page) {
   if (page === 'bot') loadBot(true);
   if (page === 'wagers') loadWagers();
   if (page === 'props') renderProps();
+  if (page === 'player') renderPlayer();
 }
 
 $('#menuBtn').onclick = openMenu;

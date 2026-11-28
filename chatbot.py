@@ -772,9 +772,11 @@ def player_form(sport, player, market, line=None, opp=None):
            "recent": [{"date": d[:10], "value": v, "home": h, "opp": o} for d, v, h, o, _ in games[:15]],
            "home_avg": round(sum(home) / len(home), 1) if home else None,
            "away_avg": round(sum(away) / len(away), 1) if away else None}
+    out["season_games"] = [{"date": d[:10], "value": v, "home": h, "opp": o} for d, v, h, o, se in games if se == season][:82]
     if opp:
-        vs = [v for _, v, _, o, _ in games if stats.same_team_strict(o, opp)][:10]
-        out["vs"] = dict(block(vs), opp=opp)
+        vs = [(d, v, h, o) for d, v, h, o, _ in games if stats.same_team_strict(o, opp)][:10]
+        out["vs"] = dict(block([v for _, v, _, _ in vs]), opp=opp)
+        out["vs_games"] = [{"date": d[:10], "value": v, "home": h, "opp": o} for d, v, h, o in vs]
     return out
 
 

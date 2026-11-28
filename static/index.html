@@ -218,10 +218,17 @@
             <option value="name">Player name</option>
           </select></label>
         <label class="toggle"><input type="checkbox" id="prValue"> Value bets only</label>
+        <div class="pills" id="prView" role="group" aria-label="Show as"><button data-v="cards" aria-pressed="true">Cards</button><button data-v="list" aria-pressed="false">List</button></div>
       </div>
       <div class="muted small" id="prShown"></div>
       <div class="prop-list" id="prList"></div>
       <div class="empty" id="prEmpty" hidden></div>
+    </div>
+
+    <!-- One player's props: tabs for each scanned prop, key numbers, hit-rate chart, notes, game log -->
+    <div id="playerView" hidden>
+      <button class="linkbtn pl-back" id="plBack" type="button">← All props</button>
+      <div id="plBody"></div>
     </div>
 
     <!-- My picks: saved bets and how they turned out -->
