@@ -121,6 +121,20 @@ class Combos(unittest.TestCase):
         self.assertTrue(P.handles({"sport_key": "basketball_nba", "market": "player_points_rebounds"}))
 
 
+class Matchup(unittest.TestCase):
+    def test_leaky_defense_ranks_first(self):
+        games, _ = season(seed=4, n_games=500)
+        live = P.LiveProps("basketball_nba")
+        live.refresh_if_stale = lambda: None
+        live.state = P.tune_and_test(games, KEYS, context=True)
+        live.state["teams_now"] = {"Alpha", "Bravo", "Charlie", "Delta"}
+        live.names = {P.name_key(n): n for n in live.state["model"].players}
+        m = live.matchup("Alpha Player 0", "player_points", "Delta")
+        self.assertEqual((m["rank"], m["teams"]), (1, 4))                    # Delta gives up 25% more points
+        self.assertGreater(m["pct"], 0.1)
+        self.assertIsNone(live.matchup("Alpha Player 0", "player_points", "Nobody"))
+
+
 class Gate(unittest.TestCase):
     def test_tuned_on_last_season_and_tested_on_this_one(self):
         games, _ = season(seed=9, n_games=700)

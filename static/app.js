@@ -857,6 +857,7 @@ function betDetails(r) {
       <div><b>${r.american}</b>${esc(book)} odds</div>
       <div><b>${money((r.decimal - 1) * 100)}</b>profit on a $100 bet</div>
     </div>
+    ${r.player && r.point != null ? '<div id="bmHit" class="bm-hit"></div>' : ''}
 
     <h3>${ex.verdict[0] === 'good' ? 'Why it could be a good pick' : 'What it has going for it'}</h3>
     ${ex.good.length ? `<ul class="good">${ex.good.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : '<p>Nothing stands out in its favor.</p>'}
@@ -877,15 +878,16 @@ function betDetails(r) {
           </button>`).join('')}</div>` : '';
     })()}
 
-    <h3>How ${esc(book)}'s price compares</h3>
+    <details class="bm-more"><summary>How ${esc(book)}'s price compares with ${cmp.length} other sportsbooks</summary>
     ${cmp.length ? `<p>Higher odds pay more. The fair price is what the odds would be with every book's margin removed.</p>
       <div class="cmp">${rowsCmp.map(o => `
         <span class="${o.cls}">${esc(o.book)}${o.note}</span><span class="o ${o.cls}">${o.american}</span>
         <span class="bar ${o.cls}"><i style="width:${width(o.price).toFixed(0)}%"></i></span>`).join('')}</div>`
       : '<p>Scan again to see each sportsbook\'s price for this bet.</p>'}
+    </details>
 
     ${r.others && r.others.length ? `
-      <h3>Other lines for this bet</h3>
+      <details class="bm-more"><summary>Other lines for this bet (${r.others.length})</summary>
       <p>The same bet at other numbers. ${r.others.every(o => o.ev <= r.ev)
         ? 'This one is listed because it has the best value.'
         : 'You\'re viewing one of the other lines; the list shows the one with the best value.'} Click a line to see its details.</p>
@@ -895,9 +897,9 @@ function betDetails(r) {
           <span class="o">${o.american}</span>
           <span>${pct(chance(o), 0)}<small> chance</small></span>
           <span class="${o.ev > 0 ? 'up' : 'down'}">${signed(o.ev)}<small> value</small></span>
-        </button>`).join('')}</div>` : ''}
+        </button>`).join('')}</div></details>` : ''}
 
-    <h3>The numbers behind it</h3>
+    <details class="bm-more"><summary>The numbers behind it</summary>
     <ul>
       <li>Market win chance: <b>${pct(r.fair_prob)}</b>, from ${r.books_used.length} other sportsbooks with their margins removed.</li>
       <li>Stats win chance: <b>${hasStats ? pct(s.prob) : 'not available'}</b>${hasStats ? ', from this season\'s and last season\'s results' : ''}.</li>
@@ -906,7 +908,7 @@ function betDetails(r) {
       <li>Confidence: <b>${c.label}</b>, because of: ${esc(c.why)}.</li>
     </ul>
     ${form}
-    ${r.player && r.point != null ? '<div id="bmHit" class="bm-hit"></div>' : ''}`;
+    </details>`;
 }
 
 function openBet(r) {
@@ -938,7 +940,8 @@ function openBet(r) {
 const betFromRow = el => (el.dataset.list === 'more' ? more.shown : state.shown)[+el.dataset.i];
 
 /* ---------------- All props: every scanned player prop, both sides, with hit rates ---------------- */
-const PROPS = { forms: {}, asked: new Set(), flat: [], shownGroups: [], view: localStorage.getItem('oddfinder.propsView') || 'cards' };
+const PROPS = { forms: {}, asked: new Set(), flat: [], shownGroups: [], view: localStorage.getItem('oddfinder.propsView') || 'cards',
+                filter: { league: '', game: '', stat: '' }, sort: 'start' };
 const formKey = r => `${r.sport_key}|${r.market.replace(/^alternate_/, '')}|${r.player}|${r.point}|${r.event_id}`;
 const SIDE_ORDER = ['Over', 'Yes', 'Under', 'No'];
 const allPropRows = () => Object.values(state.results).flatMap(v => v.rows).concat(more.rows).filter(r => r.player);
@@ -1010,15 +1013,26 @@ const SRC_NAMES = { parlayapi: 'ParlayAPI', odds_api: 'The Odds API', therundown
 
 function renderProps(keepScroll) {
   const groups = propGroups(allPropRows());
-  const uniq = arr => [...new Map(arr.map(x => [x[0], x])).values()];
-  fillSelect($('#prLeague'), uniq(groups.map(g => [g.first.sport_key, g.first.sport])), 'All leagues');
-  const lg = $('#prLeague').value;
-  const inLeague = groups.filter(g => !lg || g.first.sport_key === lg);
-  fillSelect($('#prGame'), uniq(inLeague.map(g => [g.first.event_id, `${g.first.event}, ${when(g.first.start)}`])), 'All games');
-  const game = $('#prGame').value;
-  const inGame = inLeague.filter(g => !game || g.first.event_id === game);
-  fillSelect($('#prStat'), uniq(inGame.map(g => [g.first.market_label, g.first.market_label])).sort((a, b) => a[1].localeCompare(b[1])), 'All stats');
-  const stat = $('#prStat').value, q = $('#prSearch').value.trim(), key = $('#prSort').value;
+  // the sidebar: leagues, games and stats with how many props each has (narrowing as you pick)
+  const F = PROPS.filter;
+  const counted = (list, keyOf, labelOf) => {
+    const m = new Map();
+    list.forEach(g => { const k = keyOf(g); m.set(k, { label: labelOf(g), n: (m.get(k) || { n: 0 }).n + 1 }); });
+    return [...m.entries()];
+  };
+  const side = (id, title, field, items, total) => {
+    if (F[field] && !items.some(([k]) => k === F[field])) F[field] = '';
+    $(id).innerHTML = `<h4>${title}</h4>` + [['', { label: 'All', n: total }], ...items].map(([k, v]) =>
+      `<button type="button" data-f="${field}" data-v="${esc(k)}" aria-pressed="${F[field] === k}"><span>${esc(v.label)}</span><span class="count">${v.n}</span></button>`).join('');
+  };
+  side('#prLeagues', 'Leagues', 'league', counted(groups, g => g.first.sport_key, g => g.first.sport), groups.length);
+  const inLeague = groups.filter(g => !F.league || g.first.sport_key === F.league);
+  side('#prGames', 'Games', 'game', counted(inLeague.slice().sort((a, b) => a.first.start.localeCompare(b.first.start)),
+    g => g.first.event_id, g => `${nick(g.first.away_team)} @ ${nick(g.first.home_team)}, ${when(g.first.start)}`), inLeague.length);
+  const inGame = inLeague.filter(g => !F.game || g.first.event_id === F.game);
+  side('#prStats', 'Stats', 'stat', counted(inGame, g => g.first.market_label, g => g.first.market_label).sort((a, b) => a[0].localeCompare(b[0])), inGame.length);
+  document.querySelectorAll('#prSortPills button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.sort === PROPS.sort)));
+  const stat = F.stat, q = $('#prSearch').value.trim(), key = PROPS.sort;
   const hit = g => {
     const f = PROPS.forms[formKey(g.first)], b = f && f.last15;
     return b && b.games ? (g.pick.outcome === 'Under' ? b.under : b.over) / b.games : -1;
@@ -1085,7 +1099,15 @@ function fillHitRates(r) {
   $('#bmPlayer').onclick = () => openPlayer(r);
 }
 
-['#prSearch', '#prLeague', '#prGame', '#prStat', '#prSort', '#prValue'].forEach(sel => $(sel).addEventListener('input', () => renderProps(true)));
+['#prSearch', '#prValue'].forEach(sel => $(sel).addEventListener('input', () => renderProps(true)));
+$('#prFilters').addEventListener('click', e => {
+  const b = e.target.closest('[data-f]');
+  if (!b) return;
+  PROPS.filter[b.dataset.f] = b.dataset.v;
+  if (b.dataset.f === 'league') PROPS.filter.game = PROPS.filter.stat = '';
+  renderProps(true);
+});
+document.querySelectorAll('#prSortPills button').forEach(b => b.onclick = () => { PROPS.sort = b.dataset.sort; renderProps(true); });
 $('#prList').addEventListener('click', e => {
   const b = e.target.closest('.pside');
   if (b) return openBet(PROPS.flat[+b.dataset.pi]);
@@ -1123,14 +1145,14 @@ function propCard(g, gi) {
 }
 
 /* ---------------- Player prop page: one player's scanned props, key numbers, hit-rate chart, game log ---------------- */
-const PLAYER = { event: null, player: null, key: null, range: 'L15' };
+const PLAYER = { event: null, player: null, key: null, range: 'L15', line: null };   // line: a line you're trying, or null
 const groupKey = r => `${r.market}|${r.point ?? ''}`;
 const abbr = t => nick(t || '').slice(0, 3).toUpperCase();
 
 function openPlayer(r, key) {
   if (!r || !r.player) return;
   if ($('#betModal').open) $('#betModal').close();
-  Object.assign(PLAYER, { event: r.event_id, player: r.player, key: key || groupKey(r), range: 'L15' });
+  Object.assign(PLAYER, { event: r.event_id, player: r.player, key: key || groupKey(r), range: 'L15', line: null });
   showPage('player');
 }
 
@@ -1158,6 +1180,33 @@ function bigBars(games, line, side = 'Over') {
       <div class="bb-area"><b>${g.value}</b><i class="${line == null ? '' : g.value === line ? 'push' : (side === 'Under' ? g.value < line : g.value > line) ? 'up' : 'down'}" style="height:${Math.max(3, g.value / top * 100).toFixed(0)}%"></i></div>
       <small>${g.home ? 'vs' : '@'} ${esc(abbr(g.opp))}</small><small>${esc(g.date.slice(5).replace('-', '/'))}</small></div>`).join('')}
   </div>`;
+}
+
+// Hit rates at any line (from the games we have): L5, L10, L15, this season, against the opponent.
+function hitsAt(f, line, side) {
+  const count = games => {
+    const n = games.filter(x => side === 'Under' ? x.value < line : x.value > line).length;
+    return { games: games.length, n, avg: games.length ? +(games.reduce((a, x) => a + x.value, 0) / games.length).toFixed(1) : null };
+  };
+  return [['L5', count((f.recent || []).slice(0, 5))], ['L10', count((f.recent || []).slice(0, 10))],
+    ['L15', count((f.recent || []).slice(0, 15))], ['Season', count(f.season_games || [])]]
+    .concat(f.vs_games && f.vs_games.length ? [['vs ' + nick(f.vs.opp), count(f.vs_games)]] : []);
+}
+
+// How tonight's opponent defends this stat (and this player's role).
+function matchupBox(f) {
+  const m = f && f.matchup;
+  if (!m) return '';
+  const ord = n => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
+  const soft = m.rank <= Math.ceil(m.teams / 3), tough = m.rank > m.teams - Math.ceil(m.teams / 3);
+  const rolePct = m.role_pct != null ? Math.round(m.role_pct * 100) : null;
+  return `<section class="pl-card pl-match"><h3>Matchup</h3>
+    <div class="pl-match-row"><b class="${soft ? 'up' : tough ? 'down' : ''}">${ord(m.rank)}</b>
+      <span>most ${esc(m.stat)} allowed of ${m.teams} teams: the ${esc(nick(m.opp))} give up <b>${m.allowed}</b> a game (league ${m.league}, ${signed(m.pct, 0)}).
+      ${soft ? 'A soft matchup for this stat.' : tough ? 'A tough matchup for this stat.' : 'About average.'}</span></div>
+    ${rolePct != null ? `<div class="pl-match-row"><b class="${rolePct >= 3 ? 'up' : rolePct <= -3 ? 'down' : ''}">${rolePct > 0 ? '+' : ''}${rolePct}%</b>
+      <span>how ${esc(m.role === 'big' ? 'big men' : m.role === 'ball handler' ? 'ball handlers' : 'wings')} have done against them, compared with what was expected (already counted in the stats' chance).</span></div>` : ''}
+  </section>`;
 }
 
 function playerNotes(g, f) {
@@ -1192,11 +1241,13 @@ function renderPlayer() {
   const ranges = [['L5', 'L5'], ['L10', 'L10'], ['L15', 'L15'], ['Season', 'Season']].concat(f && f.vs && f.vs.games ? [['vs', 'vs ' + nick(f.vs.opp)]] : []);
   if (!ranges.some(([k]) => k === PLAYER.range)) PLAYER.range = 'L15';
   const games = rangeGames(f, PLAYER.range);
-  const hits = games.filter(x => side === 'Under' ? x.value < r.point : x.value > r.point).length;
+  const line = PLAYER.line != null ? PLAYER.line : r.point, tryLine = PLAYER.line != null && PLAYER.line !== r.point;
+  const hits = games.filter(x => side === 'Under' ? x.value < line : x.value > line).length;
   const avg = games.length ? (games.reduce((a, x) => a + x.value, 0) / games.length).toFixed(1) : '–';
   const rangeName = PLAYER.range === 'Season' ? 'this season' : PLAYER.range === 'vs' ? `against the ${f && f.vs ? nick(f.vs.opp) : 'opponent'}` : `the last ${games.length}`;
   PROPS.flat = g.sides.slice();
   $('#plBody').innerHTML = `
+    <nav class="crumbs" aria-label="Where you are"><a href="#" data-crumb="props">All props</a> › <span>${esc(r.player)}</span> › <b>${esc(r.market_label)}${r.point != null ? ' ' + r.point : ''}</b></nav>
     <div class="pl-head">
       <div class="pl-who">${avatarFor(r)}<div><h2>${esc(r.player)}</h2><span>${esc(r.event)} · ${when(r.start)} · ${esc(r.sport)}</span>${injTag(r)}</div></div>
     </div>
@@ -1221,14 +1272,20 @@ function renderPlayer() {
       <section class="pl-card">
         <div class="pl-card-head"><h3>Prop analysis</h3>
           <div class="pills" role="group" aria-label="Games">${ranges.map(([k, l]) => `<button data-range="${k}" aria-pressed="${k === PLAYER.range}">${esc(l)}</button>`).join('')}</div></div>
-        ${f ? `<p class="pl-sum">The <b>${esc(side)}</b> hit <b class="${games.length && hits / games.length >= 0.6 ? 'up' : games.length && hits / games.length <= 0.4 ? 'down' : ''}">${hits}/${games.length}</b> in ${esc(rangeName)} at a line of ${r.point}. Average ${avg}.</p>
-          ${bigBars(games, r.point, side)}` : `<p class="muted">${r.point == null ? 'No line to compare with for this prop.' : 'Loading his past games…'}</p>`}
+        ${f && r.point != null ? `<div class="pl-line" role="group" aria-label="Try another line">
+            <span class="muted small">Line</span>
+            <button type="button" data-step="-1" aria-label="Lower the line by 1">−</button><b>${line}</b><button type="button" data-step="1" aria-label="Raise the line by 1">+</button>
+            ${tryLine ? `<button type="button" class="linkbtn" data-step="0">Back to FanDuel's ${r.point}</button>` : '<span class="muted small">try another number (alt lines)</span>'}
+          </div>
+          <div class="phits">${hitsAt(f, line, side).map(([k, b]) => b.games ? `<span class="hit ${b.n / b.games >= 0.6 ? 'up' : b.n / b.games <= 0.4 ? 'down' : ''}" title="${esc(side)} ${line} in ${b.n} of ${b.games} games (average ${b.avg})">${esc(k)} <b>${b.n}/${b.games}</b></span>` : '').join('')}</div>` : ''}
+        ${f ? `<p class="pl-sum">The <b>${esc(side)}</b> ${tryLine ? 'would have hit' : 'hit'} <b class="${games.length && hits / games.length >= 0.6 ? 'up' : games.length && hits / games.length <= 0.4 ? 'down' : ''}">${hits}/${games.length}</b> in ${esc(rangeName)} at a line of ${line}${tryLine ? ` (FanDuel's is ${r.point})` : ''}. Average ${avg}.</p>
+          ${bigBars(games, line, side)}` : `<p class="muted">${r.point == null ? 'No line to compare with for this prop.' : 'Loading his past games…'}</p>`}
       </section>
-      <aside class="pl-card"><h3>Notes</h3><ul class="pl-notes">${playerNotes(g, f).map(n => `<li>${n}</li>`).join('') || '<li class="muted">Nothing special about this one.</li>'}</ul></aside>
+      <aside class="pl-side">${matchupBox(f)}<div class="pl-card"><h3>Notes</h3><ul class="pl-notes">${playerNotes(g, f).map(n => `<li>${n}</li>`).join('') || '<li class="muted">Nothing special about this one.</li>'}</ul></div></aside>
     </div>
-    ${f && games.length ? `<section class="pl-card"><h3>Game log</h3><table class="pl-log"><thead><tr><th>Date</th><th>Opponent</th><th>${esc(f.stat)}</th><th>vs ${r.point}</th></tr></thead><tbody>
+    ${f && games.length ? `<section class="pl-card"><h3>Game log</h3><table class="pl-log"><thead><tr><th>Date</th><th>Opponent</th><th>${esc(f.stat)}</th><th>vs ${line}</th></tr></thead><tbody>
       ${games.map(x => `<tr><td>${esc(x.date)}</td><td>${x.home ? 'vs' : '@'} ${esc(x.opp)}</td><td><b>${x.value}</b></td>
-        <td class="${x.value === r.point ? '' : (side === 'Under' ? x.value < r.point : x.value > r.point) ? 'up' : 'down'}">${x.value > r.point ? 'Over' : x.value < r.point ? 'Under' : 'Push'}</td></tr>`).join('')}
+        <td class="${x.value === line ? '' : (side === 'Under' ? x.value < line : x.value > line) ? 'up' : 'down'}">${x.value > line ? 'Over' : x.value < line ? 'Under' : 'Push'}</td></tr>`).join('')}
     </tbody></table></section>` : ''}`;
   loadImages();
   if (!f && r.point != null) loadForms(groups);
@@ -1238,7 +1295,17 @@ function renderPlayer() {
 $('#plBack').onclick = () => showPage('props');
 $('#plBody').addEventListener('click', e => {
   const tab = e.target.closest('.pl-tabs button');
-  if (tab) { PLAYER.key = tab.dataset.k; renderPlayer(); return; }
+  if (tab) { PLAYER.key = tab.dataset.k; PLAYER.line = null; renderPlayer(); return; }
+  const crumb = e.target.closest('[data-crumb]');
+  if (crumb) { e.preventDefault(); showPage('props'); return; }
+  const step = e.target.closest('[data-step]');
+  if (step) {
+    const g = playerGroups().find(x => groupKey(x.first) === PLAYER.key), base = g && g.first.point;
+    if (base == null) return;
+    PLAYER.line = +step.dataset.step === 0 ? null : Math.max(0.5, (PLAYER.line != null ? PLAYER.line : base) + +step.dataset.step);
+    renderPlayer();
+    return;
+  }
   const rg = e.target.closest('[data-range]');
   if (rg) { PLAYER.range = rg.dataset.range; renderPlayer(); return; }
   const sd = e.target.closest('.pside');

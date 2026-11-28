@@ -491,6 +491,8 @@ class LiveProps:
                 raise RuntimeError("Not enough box scores yet.")
             state = tune_and_test(games, self.cfg["labels"], self.cfg.get("min_line"), self.cfg.get("context", False))
             names = {name_key(n): n for n in state["model"].players}
+            season = max(g["season"] for g in games)
+            state["teams_now"] = {t for g in games if g["season"] == season for t in (g["home"], g["away"])}
             with self.lock:
                 self.state, self.names = state, names
                 self.status, self.error = "ready", None
@@ -539,6 +541,36 @@ class LiveProps:
         out = {"prob": round(prob, 4), "expected_stat": round(mu, 1), "stat_name": label}
         if m.context:
             out.update(rest=m.rest_bucket(p["team"], hour), role=m.role(name))
+        return out
+
+    def matchup(self, player, market, opp_name):
+        """How the opponent defends this stat: what it allows per game against the league
+        average and its rank (1 = allows the most), and (NBA) how players in this one's role
+        have done against it compared with what was expected."""
+        self.refresh_if_stale()
+        cfg = self.cfg
+        stat = cfg["markets"].get((market or "").replace("alternate_", "", 1))
+        if not stat or not self.state or not opp_name:
+            return None
+        m = self.state["model"]
+        opp = next((t for t in m.allowed if stats._same_team(t, opp_name)), None)
+        lg = m.league.get(stat)
+        if not opp or not lg or stat not in m.allowed[opp]:
+            return None
+        now = self.state.get("teams_now") or set(m.allowed)                 # this season's teams only
+        allowed = sorted(((al[stat], t) for t, al in m.allowed.items() if stat in al and (t in now or t == opp)), reverse=True)
+        rank = 1 + [t for _, t in allowed].index(opp)
+        al = m.allowed[opp][stat]
+        out = {"opp": opp, "stat": cfg["labels"][stat], "allowed": round(al, 1), "league": round(lg, 1),
+               "pct": round(al / lg - 1, 4), "rank": rank, "teams": len(allowed)}
+        name = self.names.get(name_key(player))
+        if m.context and name:
+            role = m.role(name)
+            a, mm = m.ctx_all.get(stat, (0.0, 0.0))
+            if a and mm:
+                overall = a / mm
+                ra, rm = m.roleopp.get((opp, role, stat), (0.0, 0.0))
+                out.update(role=role, role_pct=round(((ra + ROLE_PRIOR * overall) / (rm + ROLE_PRIOR)) / overall - 1, 4))
         return out
 
     def accuracy(self):

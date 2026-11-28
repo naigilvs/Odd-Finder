@@ -204,25 +204,26 @@
     <div id="propsView" hidden>
       <h2 class="page-title">All props</h2>
       <p class="more-intro">Every player prop from your scans and More bets, both sides side by side. The hit rates count how often the player went over this line in his last 5, 10 and 15 games, this season and against tonight's opponent (from saved box scores: free). Click a side for its full details.</p>
-      <div class="filters" id="prFilters">
-        <label class="grow">Search <input id="prSearch" type="search" autocomplete="off" placeholder="Player, team or stat, e.g. Jokic reb"></label>
-        <label>League <select id="prLeague"></select></label>
-        <label>Game <select id="prGame"></select></label>
-        <label>Stat <select id="prStat"></select></label>
-        <label>Sort by
-          <select id="prSort">
-            <option value="start">Game time</option>
-            <option value="ev">Best value</option>
-            <option value="chance">Most likely to win</option>
-            <option value="hit">Hit rate, last 15</option>
-            <option value="name">Player name</option>
-          </select></label>
-        <label class="toggle"><input type="checkbox" id="prValue"> Value bets only</label>
-        <div class="pills" id="prView" role="group" aria-label="Show as"><button data-v="cards" aria-pressed="true">Cards</button><button data-v="list" aria-pressed="false">List</button></div>
+      <div class="pr-layout">
+        <aside class="pr-side" id="prFilters" aria-label="Filter props">
+          <label class="pr-search">Search <input id="prSearch" type="search" autocomplete="off" placeholder="Player, team or stat"></label>
+          <label class="toggle"><input type="checkbox" id="prValue"> Value bets only</label>
+          <div class="pr-group" id="prLeagues"></div>
+          <div class="pr-group" id="prGames"></div>
+          <div class="pr-group" id="prStats"></div>
+        </aside>
+        <div class="pr-main">
+          <div class="pr-top">
+            <div class="pills" id="prSortPills" role="group" aria-label="Sort by">
+              <button data-sort="start" aria-pressed="true">Game time</button><button data-sort="ev" aria-pressed="false">Best value</button><button data-sort="chance" aria-pressed="false">Likeliest</button><button data-sort="hit" aria-pressed="false">Hit rate L15</button><button data-sort="name" aria-pressed="false">A–Z</button>
+            </div>
+            <div class="pills" id="prView" role="group" aria-label="Show as"><button data-v="cards" aria-pressed="true">Cards</button><button data-v="list" aria-pressed="false">List</button></div>
+          </div>
+          <div class="muted small" id="prShown"></div>
+          <div class="prop-list" id="prList"></div>
+          <div class="empty" id="prEmpty" hidden></div>
+        </div>
       </div>
-      <div class="muted small" id="prShown"></div>
-      <div class="prop-list" id="prList"></div>
-      <div class="empty" id="prEmpty" hidden></div>
     </div>
 
     <!-- One player's props: tabs for each scanned prop, key numbers, hit-rate chart, notes, game log -->

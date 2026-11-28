@@ -984,6 +984,8 @@ def prop_forms(items):
             point = None
         f = chatbot.player_form(sport, player, it.get("market"), point, opp)
         if f:
+            if opp:
+                f["matchup"] = props_stats.LIVE[sport].matchup(player, it.get("market"), opp)
             out[str(it.get("key"))] = f
     return out
 
