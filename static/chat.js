@@ -525,7 +525,7 @@ function yesNo(row) {
 // Reasons for a stats-only check, without the market words the full check uses.
 function statsOnlyReasons(row, bet) {
   const s = bet.stats || {}, good = [], risk = [];
-  if (s.expected_stat != null) good.push(`From ${bet.player}'s recent games, minutes and the opponent's defense, the stats expect about ${s.expected_stat} ${s.stat_name}, against a line of ${row.point}.`);
+  if (s.expected_stat != null) good.push(`From ${bet.player}'s recent games, minutes and the opponent's defense, the stats expect about ${s.expected_stat} ${s.stat_name}, against a line of ${row.point}.${s.rest === 'back-to-back' || s.rest === '3 in 4 nights' ? ` His team is on a ${s.rest} schedule, which the stats count against him.` : ''}`);
   if (s.form_home && s.form_away) good.push(`Last 10 games: ${bet.away} ${s.form_away}, ${bet.home} ${s.form_home}.`);
   if (row.decimal) risk.push(`At ${row.american} the price implies a ${pct(1 / row.decimal)} chance; the stats give it ${pct(row.fair_prob)}.`);
   risk.push('No market price to compare with, so this is the stats\' opinion alone: rougher than a full check.' +
@@ -770,7 +770,7 @@ async function ensureStats(rows) {
     const need = rows.filter(r => !(statKey(r) in STATS.known));
     if (!need.length) break;
     const items = need.map(r => ({ key: statKey(r), sport_key: r.sport_key, market: r.market, outcome: r.outcome,
-      point: r.point, home: r.home_team, away: r.away_team, team: r.team_total_for, player: r.player, fair_prob: r.fair_prob }));
+      point: r.point, home: r.home_team, away: r.away_team, start: r.start, team: r.team_total_for, player: r.player, fair_prob: r.fair_prob }));
     try {
       const res = await (await fetch('/api/stats', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ items }) })).json();

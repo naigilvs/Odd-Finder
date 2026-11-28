@@ -93,11 +93,12 @@ Player props also get a stats opinion where it has proven itself (`props_stats.p
 - **Expected stat** = expected playing time (minutes in the NBA, ice time in the NHL, one game in the NFL) × the player's rate per unit of playing time (recent games weighted more) × how much of that stat the opponent allows compared with an average team.
 - **Chance of going over** comes from how far real results landed from the prediction in past games.
 - **Data:** each game's box score from ESPN's free game summaries, saved in `data/` and downloaded once.
+- **NBA game context:** the NBA model also adjusts for rest (back-to-back, 3 games in 4 nights, normal, 3+ days off) and for how the opponent defends the player's role (big man, ball handler or wing, judged from his own rebound and assist rates). Each effect is learned from how real results differed from the prediction in that situation, and pulled toward "no effect" until there's plenty of evidence. It's only used if it predicts last season better than the model without it, rechecked every update: on this season's test it made points, rebounds and assists a little more accurate (against the player's recent hit rate: points +3.0% → +3.1%, rebounds +3.0% → +3.1%, assists +2.8% → +3.0%). It didn't help the NHL or NFL, so they don't use it. A back-to-back shows up in the bet's reasons.
 - **Honest gate:** tuned on last season, tested on this season at lines a sportsbook would offer (the player's recent average). A stat is only used if it beats both a coin flip and the player's recent hit rate. The test reruns every time the model updates. Current results:
 
 | League | Used | Not used |
 |---|---|---|
-| NBA | points (+2.7%), rebounds (+2.9%), assists (+2.7%) | 3-pointers |
+| NBA | points (+3.1%), rebounds (+3.1%), assists (+3.0%) | 3-pointers |
 | NHL | points (+3.7%), shots on goal (+3.2%) | |
 | NFL | rushing yards (+3.1%), receiving yards (+2.3%), receptions (+2.5%) | passing yards |
 

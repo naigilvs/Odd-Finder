@@ -11,6 +11,11 @@ Predicts a player's stat for a prop from past box scores:
     didn't play are left out, since props are void when a player doesn't play.
   * opponent factor: how much of that stat the opponent allows compared with an
     average team (its strength is tuned on last season)
+  * NBA only, game context: rest (back-to-back, 3 games in 4 nights, normal, 3+ days off)
+    and how the opponent defends the player's role (big man, ball handler or wing, from
+    his own rebound and assist rates). Each is learned as how far real results landed
+    from the prediction in that situation, pulled toward "no effect" until there's plenty
+    of evidence. It's kept only if it predicts last season better than the model without it.
 
 The chance of going over a line comes from how far real results landed from the
 prediction in past games, so it reflects how swingy each stat really is.
@@ -29,12 +34,16 @@ import math
 import threading
 import time
 import urllib.request
+from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
 
 import stats
 
 MIN_GAMES = 5                   # a player needs this many recent games before we predict
 REFRESH_SECONDS = 6 * 3600
+REST_PRIOR = 400.0              # game context: evidence (in expected stat) before a factor moves far from 1
+ROLE_PRIOR = 2000.0
+ROLE_DECAY = 0.99               # older games against a defense count a little less
 
 
 # --------------------------------------------------------------------------- reading box scores
@@ -132,7 +141,7 @@ SPORTS = {
                        "markets": {"player_points": "pts", "player_rebounds": "reb",
                                    "player_assists": "ast", "player_threes": "3pm"},
                        "labels": {"pts": "points", "reb": "rebounds", "ast": "assists", "3pm": "3-pointers"},
-                       "min_line": {"pts": 4.5, "reb": 1.5, "ast": 1.5, "3pm": 0.5}},
+                       "min_line": {"pts": 4.5, "reb": 1.5, "ast": 1.5, "3pm": 0.5}, "context": True},
     "icehockey_nhl": {"path": "hockey/nhl", "parse": parse_nhl,
                       "markets": {"player_points": "pts", "player_shots_on_goal": "sog"},
                       "labels": {"pts": "points", "sog": "shots on goal"},
@@ -204,8 +213,13 @@ class BoxScoreStore:
 class PropModel:
     """Walks through games in order, predicting each player's stats before learning from them."""
 
-    def __init__(self, stat_keys, half_life=10, opp_weight=1.0, opp_half_life=20):
+    def __init__(self, stat_keys, half_life=10, opp_weight=1.0, opp_half_life=20, context=False):
         self.keys = list(stat_keys)
+        self.context = context   # rest and defense-by-role factors (NBA)
+        self.team_games = {}     # team -> hours (since 1970) of its games so far
+        self.rest = {}           # (stat, rest bucket) -> [actual total, predicted total]
+        self.roleopp = {}        # (opponent, role, stat) -> [actual, predicted], older games fading
+        self.ctx_all = {}        # stat -> [actual, predicted] over all games
         self.a = 1 - 0.5 ** (1 / half_life)
         self.oa = 1 - 0.5 ** (1 / opp_half_life)
         self.w = opp_weight
@@ -214,7 +228,7 @@ class PropModel:
         self.league = {}         # stat -> avg per team-game
         self.log = []            # (season, stat, mu, actual, player, date)
 
-    def expect(self, name, opp, stat):
+    def base(self, name, opp, stat):
         p = self.players.get(name)
         if not p or p["n"] < MIN_GAMES:
             return None
@@ -224,14 +238,66 @@ class PropModel:
             mu *= (al / lg) ** self.w
         return mu
 
+    def expect(self, name, opp, stat, team=None, hour=None):
+        """Expected stat against `opp`; with game context (team and start hour), adjusted for rest and role."""
+        mu = self.base(name, opp, stat)
+        if mu is None or not self.context or team is None or hour is None:
+            return mu
+        a, m = self.ctx_all.get(stat, (0.0, 0.0))
+        if not m or not a:
+            return mu
+        overall = a / m
+        for sums, key, prior in ((self.rest, (stat, self.rest_bucket(team, hour)), REST_PRIOR),
+                                 (self.roleopp, (opp, self.role(name), stat), ROLE_PRIOR)):
+            a, m = sums.get(key, (0.0, 0.0))
+            mu *= ((a + prior * overall) / (m + prior)) / overall
+        return mu
+
+    def rest_bucket(self, team, hour):
+        past = [h for h in self.team_games.get(team, [])[-4:] if h < hour - 1]
+        if not past:
+            return "rested"
+        gap = hour - past[-1]
+        if gap < 36:
+            return "back-to-back"
+        if sum(1 for h in past if hour - h < 96) >= 2:
+            return "3 in 4 nights"
+        return "normal" if gap < 84 else "rested"
+
+    def role(self, name):
+        r = self.players.get(name, {}).get("rate", {})
+        if r.get("reb", 0) >= 0.22:          # about 8 rebounds per 36 minutes
+            return "big"
+        if r.get("ast", 0) >= 0.15:          # about 5.4 assists per 36 minutes
+            return "ball handler"
+        return "wing"
+
     def play(self, g):
         teams = {g["home"]: g["away"], g["away"]: g["home"]}
+        hour = game_hour(g["date"]) if self.context else None
+        seen = []
         for pl in g["players"]:
             opp = teams.get(pl["team"])
             for stat in self.keys:
-                mu = self.expect(pl["name"], opp, stat)
-                if mu is not None:
-                    self.log.append((g["season"], stat, mu, pl[stat], pl["name"], g["date"]))
+                base = self.base(pl["name"], opp, stat)
+                if base is None:
+                    continue
+                mu = self.expect(pl["name"], opp, stat, pl["team"], hour)
+                self.log.append((g["season"], stat, mu, pl[stat], pl["name"], g["date"]))
+                seen.append((pl, opp, stat, base))
+        if self.context:                     # learn the context factors after predicting
+            for pl, opp, stat, base in seen:
+                r = self.rest.setdefault((stat, self.rest_bucket(pl["team"], hour)), [0.0, 0.0])
+                r[0] += pl[stat]
+                r[1] += base
+                ro = self.roleopp.setdefault((opp, self.role(pl["name"]), stat), [0.0, 0.0])
+                ro[0] = ro[0] * ROLE_DECAY + pl[stat]
+                ro[1] = ro[1] * ROLE_DECAY + base
+                c = self.ctx_all.setdefault(stat, [0.0, 0.0])
+                c[0] += pl[stat]
+                c[1] += base
+            for t in teams:
+                self.team_games.setdefault(t, []).append(hour)
         for pl in g["players"]:
             p = self.players.get(pl["name"])
             if p is None:
@@ -249,6 +315,11 @@ class PropModel:
             for s in self.keys:
                 al[s] += self.oa * (given[s] - al[s])
                 self.league[s] = given[s] if s not in self.league else self.league[s] + self.oa / 10 * (given[s] - self.league[s])
+
+
+def game_hour(iso):
+    """'2026-11-28T02:30Z' -> hours since 1970."""
+    return datetime.fromisoformat(str(iso).replace("Z", "+00:00")).timestamp() / 3600
 
 
 def z_of(mu, x):
@@ -294,11 +365,11 @@ def book_line(past):
     return math.floor(sum(past) / len(past)) + 0.5
 
 
-def evaluate(games, keys, half_life, opp_weight, min_line=None):
+def evaluate(games, keys, half_life, opp_weight, min_line=None, context=False):
     """Run the model through all games; return it and its predictions at book-like lines
     (only lines a sportsbook would offer: at least `min_line` for that stat)."""
     min_line = min_line or {}
-    m = PropModel(keys, half_life, opp_weight)
+    m = PropModel(keys, half_life, opp_weight, context=context)
     for g in games:
         m.play(g)
     hist = recent(games, keys)
@@ -310,19 +381,26 @@ def evaluate(games, keys, half_life, opp_weight, min_line=None):
     return m, entries
 
 
-def tune_and_test(games, keys, min_line=None):
+def tune_and_test(games, keys, min_line=None, context=False):
     """Tune on last season, test on this season. Returns what's needed to predict, plus which
-    stats beat both a coin flip and the player's recent hit rate."""
+    stats beat both a coin flip and the player's recent hit rate. With `context`, rest and
+    defense-by-role are tried too and kept only if they predict last season better."""
     test_season = max(g["season"] for g in games)
     best = None
+
+    def trial(hl, ow, ctx):
+        nonlocal best
+        m, entries = evaluate(games, keys, hl, ow, min_line, ctx)
+        zs = {s: sorted(z_of(mu, a) for se, st, mu, a, _, _ in m.log if st == s and se < test_season) for s in keys}
+        score = loss([e for e in entries if e[0] < test_season], zs)
+        if best is None or score < best[0]:
+            best = (score, hl, ow, m, zs, ctx)
     for hl in (5, 10, 20):
         for ow in (0.0, 0.5, 1.0):
-            m, entries = evaluate(games, keys, hl, ow, min_line)
-            zs = {s: sorted(z_of(mu, a) for se, st, mu, a, _, _ in m.log if st == s and se < test_season) for s in keys}
-            score = loss([e for e in entries if e[0] < test_season], zs)
-            if best is None or score < best[0]:
-                best = (score, hl, ow, m, zs)
-    _, hl, ow, m, zs_train = best
+            trial(hl, ow, False)
+    if context:
+        trial(best[1], best[2], True)
+    _, hl, ow, m, zs_train, ctx = best
     hist = recent(games, keys)
     report = {}
     for stat in keys:
@@ -349,7 +427,8 @@ def tune_and_test(games, keys, min_line=None):
         report[stat] = {"usable": model < hitr and model < coin, "bets": len(t), "k": k,
                         "vs_hit_rate": round((hitr - model) / hitr, 4), "vs_coin": round((coin - model) / coin, 4)}
     zs_all = {s: sorted(z_of(mu, a) for _, st, mu, a, _, _ in m.log if st == s) for s in keys}
-    return {"model": m, "zs": zs_all, "report": report, "season": test_season, "half_life": hl, "opp_weight": ow}
+    return {"model": m, "zs": zs_all, "report": report, "season": test_season, "half_life": hl, "opp_weight": ow,
+            "context": ctx}
 
 
 # --------------------------------------------------------------------------- live predictions
@@ -393,7 +472,7 @@ class LiveProps:
             games = self.store.update(league.store.games())
             if len(games) < 100:
                 raise RuntimeError("Not enough box scores yet.")
-            state = tune_and_test(games, self.cfg["labels"], self.cfg.get("min_line"))
+            state = tune_and_test(games, self.cfg["labels"], self.cfg.get("min_line"), self.cfg.get("context", False))
             names = {name_key(n): n for n in state["model"].players}
             with self.lock:
                 self.state, self.names = state, names
@@ -429,20 +508,27 @@ class LiveProps:
             opp = next((t for t in m.allowed if stats._same_team(t, home)), None)
         else:
             return {"reason": "Player's current team doesn't match this game"}
-        mu = m.expect(name, opp, stat)
+        try:
+            hour = game_hour(item["start"]) if item.get("start") else datetime.now(timezone.utc).timestamp() / 3600
+        except ValueError:
+            hour = datetime.now(timezone.utc).timestamp() / 3600
+        mu = m.expect(name, opp, stat, p["team"], hour)
         point = item.get("point")
         if mu is None or point is None:
             return {"reason": "Not enough data for this prop"}
         p_over = prob_over(mu, point, self.state["zs"][stat])
         p_over = 0.5 + rep["k"] * (p_over - 0.5)
         prob = p_over if item.get("outcome") == "Over" else 1 - p_over
-        return {"prob": round(prob, 4), "expected_stat": round(mu, 1), "stat_name": label}
+        out = {"prob": round(prob, 4), "expected_stat": round(mu, 1), "stat_name": label}
+        if m.context:
+            out.update(rest=m.rest_bucket(p["team"], hour), role=m.role(name))
+        return out
 
     def accuracy(self):
         self.refresh_if_stale()
         if not self.state:
             return {"status": self.status, "error": self.error}
-        return {"status": "ready", "season": self.state["season"],
+        return {"status": "ready", "season": self.state["season"], "context": self.state.get("context", False),
                 "stats": {self.cfg["labels"][s]: r for s, r in self.state["report"].items()}}
 
 

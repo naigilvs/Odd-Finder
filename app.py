@@ -728,7 +728,7 @@ def log_scanned(rows):
     confidence the page would give them (stats opinions and injury news included)."""
     items = [{"key": f"{r['event_id']}|{r['market']}|{r['selection']}", "sport_key": r["sport_key"], "market": r["market"],
               "outcome": r["outcome"], "point": r.get("point"), "home": r.get("home_team"), "away": r.get("away_team"),
-              "team": r.get("team_total_for"), "player": r.get("player"), "fair_prob": r["fair_prob"]} for r in rows]
+              "start": r.get("start"), "team": r.get("team_total_for"), "player": r.get("player"), "fair_prob": r["fair_prob"]} for r in rows]
     found = {}
     for _ in range(6):                                  # stats models may still be loading
         got, pending = stats.predict_many(items)
@@ -914,7 +914,7 @@ def chat_bet(bet):
     selection = describe(market, {"name": bet["outcome"], "point": bet.get("point"), "description": bet.get("player")})
     bet.update(selection=selection, market_label=market_label(market))
     found, pending = stats.predict_many([{"key": "chat", "sport_key": sport, "market": market, "outcome": bet["outcome"],
-                                          "point": bet.get("point"), "home": home, "away": away, "player": bet.get("player")}])
+                                          "point": bet.get("point"), "home": home, "away": away, "start": bet.get("start"), "player": bet.get("player")}])
     bet["stats"], bet["stats_pending"] = found.get("chat"), bool(pending)
     if market in ("h2h", "spreads", "totals") and RUNDOWN_KEY and not DEMO and sport in rundown.SPORT_IDS:
         try:

@@ -2,6 +2,7 @@
 import random
 import sys
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -60,6 +61,53 @@ class Model(unittest.TestCase):
         self.assertGreater(P.prob_over(20, 15.5, zs), P.prob_over(20, 25.5, zs))
         self.assertAlmostEqual(P.prob_over(20, 19.99, zs) + (1 - P.prob_over(20, 19.99, zs)), 1)
         self.assertIsNone(P.prob_over(20, 15.5, []))
+
+
+def tired_season(seed=5, n_games=900):
+    """Made-up games where a team on a back-to-back scores 25% less."""
+    rng = random.Random(seed)
+    teams = ["Alpha", "Bravo", "Charlie", "Delta"]
+    roster = {t: [f"{t} Player {i}" for i in range(5)] for t in teams}
+    last, games, hour = {}, [], 0.0
+    for i in range(n_games):
+        hour += rng.choice([6, 12, 24])
+        h, a = rng.sample(teams, 2)
+        players = []
+        for team in (h, a):
+            tired = 0.75 if hour - last.get(team, -999) < 36 else 1.0
+            for p in roster[team]:
+                players.append({"name": p, "team": team, "min": 30.0, "pts": max(0, round(rng.gauss(20 * tired, 3))),
+                                "reb": rng.randint(0, 10), "ast": rng.randint(0, 8), "3pm": rng.randint(0, 4)})
+            last[team] = hour
+        date = datetime.fromtimestamp(hour * 3600, timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
+        games.append({"date": date, "season": 2026 if i < n_games // 2 else 2027, "home": h, "away": a, "players": players})
+    return games, hour
+
+
+class Context(unittest.TestCase):
+    def test_back_to_back_lowers_the_expectation(self):
+        games, hour = tired_season()
+        m = P.PropModel(KEYS, half_life=10, opp_weight=0.0, context=True)
+        for g in games:
+            m.play(g)
+        team = games[-1]["home"]
+        tired = m.expect(f"{team} Player 0", games[-1]["away"], "pts", team, hour + 12)
+        fresh = m.expect(f"{team} Player 0", games[-1]["away"], "pts", team, hour + 72)
+        self.assertEqual(m.rest_bucket(team, hour + 12), "back-to-back")
+        self.assertIn(m.rest_bucket(team, hour + 72), ("normal", "rested"))
+        self.assertLess(tired, fresh * 0.9)
+
+    def test_context_is_kept_only_when_it_helps(self):
+        games, _ = tired_season()
+        self.assertTrue(P.tune_and_test(games, KEYS, context=True)["context"])
+        noise, _ = season(seed=9, n_games=700)                # no rest effect at all
+        self.assertFalse(P.tune_and_test(noise, KEYS)["context"])
+
+    def test_roles(self):
+        m = P.PropModel(KEYS)
+        m.players = {"Big": {"rate": {"reb": 0.3, "ast": 0.05}}, "Guard": {"rate": {"reb": 0.1, "ast": 0.2}},
+                     "Wing": {"rate": {"reb": 0.15, "ast": 0.08}}}
+        self.assertEqual([m.role(n) for n in ("Big", "Guard", "Wing")], ["big", "ball handler", "wing"])
 
 
 class Gate(unittest.TestCase):
