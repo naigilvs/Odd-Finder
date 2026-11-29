@@ -1150,6 +1150,19 @@ def chat_result(bet):
             "us": us, "them": them, "date": g["date"], "won": us > them, "tie": us == them}
 
 
+def team_forms(items):
+    """Past games and results for a few teams (the team page): {key: chatbot.team_stats or None}."""
+    out = {}
+    for it in items:
+        sport, team = it.get("sport_key"), str(it.get("team") or "")[:80]
+        opp = str(it.get("opponent") or "")[:80] or None
+        try:
+            out[str(it.get("key") or team)] = chatbot.team_stats(sport, team, opp, n=40, full=True) if team else None
+        except Exception:
+            out[str(it.get("key") or team)] = None
+    return out
+
+
 def ai_facts(message, page_facts):
     """The fact sheet sent with a question to the AI: what the page knows (the bet being
     discussed, tonight's top picks, your record) and, for any player or team named, their
@@ -1582,7 +1595,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _post(self):
         path = urllib.parse.urlparse(self.path).path
-        if path not in ("/api/images", "/api/stats", "/api/picks", "/api/track", "/api/saved-scans", "/api/wagers", "/api/injuries", "/api/chat", "/api/autoscan", "/api/ai", "/api/form"):
+        if path not in ("/api/images", "/api/stats", "/api/picks", "/api/track", "/api/saved-scans", "/api/wagers", "/api/injuries", "/api/chat", "/api/autoscan", "/api/ai", "/api/form", "/api/team"):
             return self.send_json({"error": "Not found"}, 404)
         length = int(self.headers.get("Content-Length") or 0)
         if length > 20_000_000:          # room for a full browser copy of saved scans
@@ -1615,6 +1628,8 @@ class Handler(BaseHTTPRequestHandler):
         items = [i for i in items if isinstance(i, dict)] if isinstance(items, list) else []
         if path == "/api/form":
             return self.send_json({"forms": prop_forms(items[:3000])})
+        if path == "/api/team":
+            return self.send_json({"teams": team_forms(items[:4])})
         if path == "/api/images":
             found, pending = IMAGES.get(items)
             return self.send_json({"images": found, "pending": pending})

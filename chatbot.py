@@ -875,9 +875,10 @@ def player_stats(sport, player, opponent=None, n=10, best_stat=None):
     return out
 
 
-def team_stats(sport, team, opponent=None, n=10):
+def team_stats(sport, team, opponent=None, n=10, full=False):
     """A team's saved results: per-season record (home and away), average score for and
-    against, the last `n` games, and head-to-head games against `opponent`."""
+    against, the last `n` games, and head-to-head games against `opponent`. `full` adds every
+    game of the latest season (for the team page)."""
     lg = stats._leagues.get(sport)
     if not lg:
         return None
@@ -909,6 +910,9 @@ def team_stats(sport, team, opponent=None, n=10):
         streak += 1
     out = {"team": team, "sport": sport, "seasons": seasons, "log": rows[:max(1, min(n, 40))],
            "streak": f"{rows[0]['result']}{streak}"}
+    if full:
+        out["season_log"] = [r for r in rows if r["season"] == rows[0]["season"]]
+        out["last10"] = record(rows[:10])
     if opponent:
         h2h = [r for r in rows if stats.same_team_strict(r["opp"], opponent)]
         out["h2h"] = {"opponent": opponent, "record": record(h2h), "games": h2h[:20],

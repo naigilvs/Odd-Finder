@@ -702,7 +702,7 @@
   .bb-area { height: 170px; width: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; }
   .bb-area b { font-size: 12px; margin-bottom: 3px; }
   .bb-area i { width: 70%; max-width: 34px; border-radius: 4px 4px 0 0; background: #ff6b6f; }
-  .bb-area i.up { background: var(--turf); } .bb-area i.push { background: var(--slate); }
+  .bb-area i.up { background: var(--turf); } .bb-area i.push, .bb-area i[class=""] { background: var(--slate); }
   .bb small { font-size: 10px; color: var(--slate); line-height: 1.5; white-space: nowrap; }
   .bb-line { position: absolute; left: 0; right: 0; border-top: 2px solid var(--chalk); opacity: .8; pointer-events: none; }
   .bb-line span { position: absolute; right: 0; top: -20px; font-size: 12px; font-weight: 700; background: var(--panel); padding: 0 4px; }
@@ -712,6 +712,22 @@
   .pl-log th { text-align: left; color: var(--slate); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
   .pl-log th, .pl-log td { padding: 8px 6px; border-bottom: 1px solid var(--line); }
   .bm-hit #bmPlayer { margin-top: 10px; }
+  /* a team's page */
+  #teamView .up { color: var(--turf); } #teamView .down { color: #ff6b6f; }
+  .tlink { color: inherit; text-decoration: underline dotted; text-underline-offset: 3px; }
+  .tlink:hover { color: var(--amber); }
+  .tm-tabs { margin-bottom: 4px; }
+  .tm-tabs button { min-width: 180px; }
+  .tm-ctrls { display: flex; gap: 8px; flex-wrap: wrap; }
+  .pl-kpis .tm-vs { display: inline; font-size: 16px; color: var(--slate); text-transform: none; letter-spacing: 0; }
+  .tm-big { margin: 4px 0; } .tm-big b { font: 700 24px var(--display); }
+  .tm-bet .phits { margin-top: 6px; }
+  .mbars .bb-area { position: relative; display: block; }
+  .mbars .bb-area i { position: absolute; left: 15%; border-radius: 3px; }
+  .mbars .bb-area b { position: absolute; left: 0; right: 0; text-align: center; margin: 0; }
+  .bb-zero { position: absolute; left: 0; right: 0; border-top: 1px dashed var(--line); pointer-events: none; }
+  .tm-mini { display: grid; gap: 4px; margin-bottom: 10px; }
+  .tm-mini .linkbtn { justify-self: start; }
   @media (max-width: 860px) {
     .pl-kpis { grid-template-columns: repeat(3, 1fr); }
     .pl-kpis > div:nth-child(3) { border-right: 0; }

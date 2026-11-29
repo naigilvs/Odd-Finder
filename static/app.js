@@ -839,7 +839,7 @@ function betDetails(r) {
     <button class="close" aria-label="Close">×</button>
     <div class="bm-head">${avatarFor(r)}<div>
       <h2 id="bmTitle">${esc(betLabel(r))}</h2>
-      <div class="sub">${esc(r.event)}, ${esc(r.sport)}, ${when(r.start)}. ${esc(r.market_label)}.</div>
+      <div class="sub">${eventLinks(r)}, ${esc(r.sport)}, ${when(r.start)}. ${esc(r.market_label)}.</div>
     </div></div>
     <div class="bm-save">
       ${savedPick(r)
@@ -858,6 +858,7 @@ function betDetails(r) {
       <div><b>${money((r.decimal - 1) * 100)}</b>profit on a $100 bet</div>
     </div>
     ${r.player && r.point != null ? '<div id="bmHit" class="bm-hit"></div>' : ''}
+    ${!r.player && r.home_team && r.away_team ? '<div id="bmTeams" class="bm-hit"></div>' : ''}
 
     <h3>${ex.verdict[0] === 'good' ? 'Why it could be a good pick' : 'What it has going for it'}</h3>
     ${ex.good.length ? `<ul class="good">${ex.good.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : '<p>Nothing stands out in its favor.</p>'}
@@ -916,6 +917,9 @@ function openBet(r) {
   $('#bmBody').innerHTML = betDetails(r);
   PROPS.openRow = r.player && r.point != null ? r : null;
   if (PROPS.openRow) fillHitRates(r);
+  PROPS.openTeamRow = r;
+  fillTeamBox(r);
+  document.querySelectorAll('#bmBody .sub [data-team]').forEach(a => a.onclick = e => { e.preventDefault(); openTeam(r, a.dataset.team); });
   if (!$('#betModal').open) $('#betModal').showModal();
   $('#bmBody .close').onclick = () => $('#betModal').close();
   $('#bmAsk').onclick = () => askAboutBet(r);
@@ -1289,7 +1293,7 @@ function renderPlayer() {
   $('#plBody').innerHTML = `
     <nav class="crumbs" aria-label="Where you are"><a href="#" data-crumb="props">All props</a> › <span>${esc(r.player)}</span> › <b>${esc(r.market_label)}${r.point != null ? ' ' + r.point : ''}</b></nav>
     <div class="pl-head">
-      <div class="pl-who">${avatarFor(r)}<div><h2>${esc(r.player)}</h2><span>${esc(r.event)} · ${when(r.start)} · ${esc(r.sport)}</span>
+      <div class="pl-who">${avatarFor(r)}<div><h2>${esc(r.player)}</h2><span>${eventLinks(r)} · ${when(r.start)} · ${esc(r.sport)}</span>
         ${roleLine(r, f) ? `<span class="pl-role">${roleLine(r, f)}</span>` : ''}${injTag(r)}</div></div>
     </div>
     <div class="pl-tabs" role="tablist">${groups.map(x => {
@@ -1341,6 +1345,8 @@ $('#plBody').addEventListener('click', async e => {
   if (tab) { PLAYER.key = tab.dataset.k; PLAYER.line = null; renderPlayer(); return; }
   const crumb = e.target.closest('[data-crumb]');
   if (crumb) { e.preventDefault(); showPage('props'); return; }
+  const tl = e.target.closest('[data-team]');
+  if (tl) { e.preventDefault(); const g = playerGroups()[0]; if (g) openTeam(g.first, tl.dataset.team); return; }
   const step = e.target.closest('[data-step]');
   if (step) {
     const g = playerGroups().find(x => groupKey(x.first) === PLAYER.key), base = g && g.first.point;
@@ -1355,6 +1361,225 @@ $('#plBody').addEventListener('click', async e => {
   if (sd) openBet(PROPS.flat[+sd.dataset.pi]);
 });
 
+
+// ---- A team's page: its past games and results (the same saved results the stats learn from),
+// with how a bet on this game would have done in each of them.
+const TEAM = { sport: null, sportName: '', team: null, opp: null, home: null, away: null, event: '', start: null,
+  bet: null, range: 'L10', mode: 'margin', from: 'find', fromName: 'Find bets' };
+const TEAM_DATA = {}, TEAM_ASKED = new Set();          // `sport|team|opp` -> the team's results (null: none saved)
+const teamKey = (sport, team, opp) => `${sport}|${team}|${opp || ''}`;
+const FULL_GAME = new Set(['h2h', 'spreads', 'totals', 'alternate_spreads', 'alternate_totals']);
+const PAGE_NAMES = { find: 'Find bets', props: 'All props', picks: 'My picks', wagers: 'My wagers', bot: 'Bot results' };
+const teamLink = name => name ? `<a href="#" class="tlink" data-team="${esc(name)}" title="See the ${esc(nick(name))}' past games">${esc(name)}</a>` : '';
+const eventLinks = r => r.home_team && r.away_team ? `${teamLink(r.away_team)} @ ${teamLink(r.home_team)}` : esc(r.event || '');
+const fmtPt = p => (p > 0 ? '+' : '') + p;
+
+async function loadTeams(sport, pairs) {
+  const need = pairs.filter(([t, o]) => t && !TEAM_ASKED.has(teamKey(sport, t, o)));
+  if (!need.length) return;
+  need.forEach(([t, o]) => TEAM_ASKED.add(teamKey(sport, t, o)));
+  try {
+    const res = await (await fetch('/api/team', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items: need.map(([t, o]) => ({ key: teamKey(sport, t, o), sport_key: sport, team: t, opponent: o })) }) })).json();
+    Object.assign(TEAM_DATA, res.teams || {});
+  } catch (e) {
+    need.forEach(([t, o]) => TEAM_ASKED.delete(teamKey(sport, t, o)));    // try again next time
+  }
+}
+
+function openTeam(r, team) {
+  if (!r || !team) return;
+  if ($('#betModal').open) $('#betModal').close();
+  const leaving = Object.keys(PAGES).find(k => !$(PAGES[k]).hidden);
+  const opp = team === r.home_team ? r.away_team : team === r.away_team ? r.home_team : null;
+  const bet = !r.player && FULL_GAME.has(r.market) && r.point !== undefined ? r : null;
+  Object.assign(TEAM, { sport: r.sport_key, sportName: r.sport || '', team, opp, home: r.home_team, away: r.away_team,
+    event: r.event, start: r.start, bet, range: 'L10', modeSet: false, mode: bet && /totals/.test(bet.market) ? 'total' : 'margin' });
+  if (leaving && leaving !== 'team') {
+    TEAM.from = leaving;
+    TEAM.fromName = leaving === 'player' ? PLAYER.player : PAGE_NAMES[leaving] || 'Back';
+  }
+  showPage('team');
+}
+
+// What the bet would have needed in each past game, for the team on the page.
+function betTest(bet, team) {
+  if (!bet) return null;
+  const pt = bet.point;
+  if (/totals/.test(bet.market) && pt != null) {
+    const over = bet.outcome !== 'Under';
+    return { label: `${bet.outcome} ${pt}`, mode: 'total', line: pt, side: over ? 'Over' : 'Under',
+      test: g => g.total === pt ? null : over ? g.total > pt : g.total < pt };
+  }
+  if (/spreads/.test(bet.market) && pt != null) {
+    const mine = bet.outcome === team, spread = mine ? pt : -pt;
+    return { bet: `${nick(bet.outcome)} ${fmtPt(pt)}`, label: mine ? `${nick(bet.outcome)} ${fmtPt(pt)}`
+      : spread > 0 ? `${nick(team)} lose by ${Math.floor(spread) + 1}+` : `${nick(team)} don't win by ${Math.floor(-spread) + 1}+`, mode: 'margin', line: -spread, side: mine ? 'Over' : 'Under',
+      test: g => g.margin + spread === 0 ? null : (g.margin + spread > 0) === mine };
+  }
+  if (bet.market === 'h2h') {
+    const draw = bet.outcome === 'Draw', mine = bet.outcome === team;
+    return { bet: draw ? 'Draw' : `${nick(bet.outcome)} to win`, label: draw ? 'Draw' : mine ? `${nick(team)} win` : `${nick(team)} lose`, mode: 'margin', line: 0, side: mine ? 'Over' : 'Under',
+      test: g => draw ? g.margin === 0 : mine ? g.margin > 0 : g.margin < 0 };
+  }
+  return null;
+}
+
+function teamGames(d, range) {
+  if (!d) return [];
+  const rows = range === 'Season' ? d.season_log || [] : range === 'vs' ? (d.h2h && d.h2h.games) || [] : (d.log || []).slice(0, +range.slice(1));
+  return rows.map(x => ({ ...x, date: x.date.slice(0, 10), margin: x.us - x.them, total: x.us + x.them }));
+}
+
+// Bars above (won by) or below (lost by) a middle line; or each game's total points.
+function marginBars(games, line, test) {
+  if (!games.length) return '<p class="muted">No games in this range.</p>';
+  const list = games.slice().reverse(), AREA = 170, LABELS = 36;
+  const top = Math.max(Math.abs(line || 0), ...list.map(g => Math.abs(g.margin))) * 1.35 || 1;
+  const y = v => AREA / 2 + v / top * AREA / 2;
+  return `<div class="bigbars mbars">
+    <div class="bb-zero" style="bottom:${(LABELS + AREA / 2).toFixed(0)}px"></div>
+    ${line ? `<div class="bb-line" style="bottom:${(LABELS + y(line)).toFixed(0)}px"><span>${fmtPt(line)}</span></div>` : ''}
+    ${list.map(g => {
+      const h = Math.max(3, Math.abs(g.margin) / top * AREA / 2);
+      const hit = test ? test(g) : g.margin === 0 ? null : g.margin > 0;
+      const cls = hit === null ? 'push' : hit ? 'up' : 'down';
+      return `<div class="bb" title="${esc(g.date)} ${g.home ? 'vs' : '@'} ${esc(g.opp)}: ${g.result} ${g.us}–${g.them}">
+        <div class="bb-area"><i class="${cls}" style="height:${h.toFixed(0)}px;${g.margin >= 0 ? `bottom:${AREA / 2}px` : `top:${AREA / 2}px`}"></i>
+          <b style="${g.margin >= 0 ? `bottom:${(AREA / 2 + h + 2).toFixed(0)}px` : `top:${(AREA / 2 + h + 2).toFixed(0)}px`}">${fmtPt(g.margin)}</b></div>
+        <small>${g.home ? 'vs' : '@'} ${esc(abbr(g.opp))}</small><small>${esc(g.date.slice(5).replace('-', '/'))}</small></div>`;
+    }).join('')}
+  </div>`;
+}
+
+function teamHits(d, t) {
+  if (!d || !t) return '';
+  const ranges = [['L5', 'L5'], ['L10', 'L10'], ['L20', 'L20'], ['Season', 'Season']].concat(d.h2h && d.h2h.games.length ? [['vs', 'vs ' + nick(TEAM.opp)]] : []);
+  return ranges.map(([k, l]) => {
+    const res = teamGames(d, k).map(t.test).filter(x => x !== null), n = res.filter(Boolean).length;
+    return res.length ? `<span class="hit ${n / res.length >= 0.6 ? 'up' : n / res.length <= 0.4 ? 'down' : ''}" title="${esc(t.label)} hit in ${n} of ${res.length} games">${esc(l)} <b>${n}/${res.length}</b></span>` : '';
+  }).join('');
+}
+
+function renderTeam() {
+  const sport = TEAM.sport, d = TEAM_DATA[teamKey(sport, TEAM.team, TEAM.opp)];
+  const crumbs = `<nav class="crumbs" aria-label="Where you are"><a href="#" data-crumb="back">${esc(TEAM.fromName)}</a> › <b>${esc(TEAM.team || '')}</b></nav>`;
+  $('#tmBack').textContent = `← ${TEAM.fromName}`;
+  const tabs = TEAM.home && TEAM.away ? `<div class="pl-tabs tm-tabs" role="tablist">${[TEAM.away, TEAM.home].map(t =>
+    `<button role="tab" data-tteam="${esc(t)}" aria-selected="${t === TEAM.team}"><b>${esc(t)}</b><small>${t === TEAM.home ? 'home' : 'away'}</small></button>`).join('')}</div>` : '';
+  const head = `<div class="pl-head"><div class="pl-who">${avatar('team', TEAM.team, state.groupOf[sport] || '')}<div><h2>${esc(TEAM.team)}</h2>
+    <span>${TEAM.event ? `Next: ${esc(TEAM.event)}${TEAM.start ? ' · ' + when(TEAM.start) : ''}` : ''}${TEAM.sportName ? ' · ' + esc(TEAM.sportName) : ''}</span></div></div></div>`;
+  if (d === undefined) {
+    $('#tmBody').innerHTML = crumbs + head + tabs + '<p class="muted">Loading past games…</p>';
+    loadTeams(sport, [[TEAM.team, TEAM.opp]].concat(TEAM.opp ? [[TEAM.opp, TEAM.team]] : [])).then(() => { if (!$('#teamView').hidden) renderTeam(); });
+    loadImages();
+    return;
+  }
+  if (!d) {
+    $('#tmBody').innerHTML = crumbs + head + tabs + `<div class="empty"><h3>No past results saved for this team</h3><p>The bot keeps results for the leagues its stats cover (NBA, NHL, NFL, MLB, Champions League and the big five soccer leagues). They download in the background the first time a league is scanned.</p></div>`;
+    loadImages();
+    return;
+  }
+  const soccer = sport.startsWith('soccer_'), unit = sport.startsWith('basketball') ? 'points' : sport.startsWith('icehockey') || soccer ? 'goals' : sport.startsWith('baseball') ? 'runs' : 'points';
+  const t = betTest(TEAM.bet, TEAM.team);
+  if (t && !TEAM.modeSet) TEAM.mode = t.mode;
+  const ranges = [['L5', 'L5'], ['L10', 'L10'], ['L20', 'L20'], ['Season', 'Season']].concat(d.h2h && d.h2h.games.length ? [['vs', 'vs ' + nick(TEAM.opp)]] : []);
+  if (!ranges.some(([k]) => k === TEAM.range)) TEAM.range = 'L10';
+  const games = teamGames(d, TEAM.range), cur = d.seasons[0] || {}, last = d.seasons[1];
+  const wins = games.filter(g => g.result === 'W').length, losses = games.filter(g => g.result === 'L').length, draws = games.length - wins - losses;
+  const avg = k => games.length ? (games.reduce((a, g) => a + g[k], 0) / games.length).toFixed(1) : '–';
+  const lineT = t && t.mode === TEAM.mode ? t : null;
+  const res = lineT ? games.map(lineT.test).filter(x => x !== null) : [], hitN = res.filter(Boolean).length;
+  const rangeName = TEAM.range === 'Season' ? 'this season' : TEAM.range === 'vs' ? `against the ${nick(TEAM.opp)}` : `the last ${games.length}`;
+  const totalLine = lineT && TEAM.mode === 'total' ? lineT.line : null;
+  const streakTxt = d.streak ? `${d.streak[0] === 'W' ? 'Won' : d.streak[0] === 'L' ? 'Lost' : 'Drew'} ${d.streak.slice(1)}` : '–';
+  const rec = (w, l, dr) => soccer ? `${w}W ${dr}D ${l}L` : `${w}-${l}${dr ? '-' + dr : ''}`;
+  $('#tmBody').innerHTML = crumbs + head + tabs + `
+    <div class="pl-kpis">
+      <div><small>Record</small><b>${esc(cur.record || '–')}</b><span>${esc(cur.season || '')}</span></div>
+      <div><small>Home</small><b>${esc(cur.home || '–')}</b><span>this season</span></div>
+      <div><small>Away</small><b>${esc(cur.away || '–')}</b><span>this season</span></div>
+      <div><small>Last 10</small><b>${esc(d.last10 || '–')}</b><span>any season</span></div>
+      <div><small>Scores / allows</small><b>${cur.for ?? '–'}<small class="tm-vs"> / ${cur.against ?? '–'}</small></b><span>${unit} a game</span></div>
+      <div><small>Streak</small><b class="${d.streak && d.streak[0] === 'W' ? 'up' : d.streak && d.streak[0] === 'L' ? 'down' : ''}">${esc(streakTxt)}</b><span>in a row</span></div>
+    </div>
+    ${t ? `<section class="pl-card tm-bet"><h3>This bet: ${esc(t.bet || t.label)}</h3>
+      <p class="muted small">How often it would have hit in the ${esc(nick(TEAM.team))}' past games${t.bet && t.bet !== t.label ? ` (from their side: <b>${esc(t.label)}</b>)` : ''}${TEAM.bet.american ? ` (FanDuel price ${TEAM.bet.american}, ${pct(chance(TEAM.bet), 0)} chance by the bot)` : ''}.</p>
+      <div class="phits">${teamHits(d, t)}</div></section>` : ''}
+    <div class="pl-grid">
+      <section class="pl-card">
+        <div class="pl-card-head"><h3>Past games</h3>
+          <div class="tm-ctrls">
+            <div class="pills" role="group" aria-label="Show">${[['margin', 'Won / lost by'], ['total', 'Game total']].map(([k, l]) => `<button data-mode="${k}" aria-pressed="${k === TEAM.mode}">${l}</button>`).join('')}</div>
+            <div class="pills" role="group" aria-label="Games">${ranges.map(([k, l]) => `<button data-trange="${k}" aria-pressed="${k === TEAM.range}">${esc(l)}</button>`).join('')}</div>
+          </div></div>
+        <p class="pl-sum">${games.length ? `<b>${rec(wins, losses, draws)}</b> in ${esc(rangeName)}: scored <b>${avg('us')}</b>, allowed <b>${avg('them')}</b>, average total <b>${avg('total')}</b> ${unit}.` : ''}
+          ${lineT ? ` <b>${esc(lineT.label)}</b> would have hit <b class="${res.length && hitN / res.length >= 0.6 ? 'up' : res.length && hitN / res.length <= 0.4 ? 'down' : ''}">${hitN}/${res.length}</b>.` : ''}</p>
+        ${TEAM.mode === 'total'
+          ? bigBars(games.map(g => ({ ...g, value: g.total })), totalLine, lineT ? lineT.side : 'Over')
+          : marginBars(games, lineT ? lineT.line : 0, lineT && lineT.test)}
+      </section>
+      <aside class="pl-side">
+        ${TEAM.opp && d.h2h ? `<div class="pl-card"><h3>vs ${esc(nick(TEAM.opp))}</h3>${d.h2h.games.length
+          ? `<p class="tm-big"><b>${esc(d.h2h.record)}</b> in the last ${d.h2h.games.length} meeting${d.h2h.games.length > 1 ? 's' : ''}</p>
+             <p class="muted small">Average score ${d.h2h.for}–${d.h2h.against}. Last time: ${d.h2h.games[0].result} ${d.h2h.games[0].us}–${d.h2h.games[0].them} (${esc(d.h2h.games[0].date.slice(0, 10))}).</p>`
+          : '<p class="muted small">They haven\'t played each other in the saved seasons.</p>'}</div>` : ''}
+        ${last ? `<div class="pl-card"><h3>Last season</h3><p class="tm-big"><b>${esc(last.record)}</b> (${esc(last.season)})</p>
+          <p class="muted small">Home ${esc(last.home)}, away ${esc(last.away)}. Scored ${last.for}, allowed ${last.against} a game.</p></div>` : ''}
+      </aside>
+    </div>
+    ${games.length ? `<section class="pl-card"><h3>Game log</h3><table class="pl-log"><thead><tr><th>Date</th><th>Opponent</th><th>Result</th><th>Margin</th><th>Total</th>${t ? `<th>${esc(t.label)}</th>` : ''}</tr></thead><tbody>
+      ${games.map(g => { const h = t ? t.test(g) : undefined; return `<tr><td>${esc(g.date)}</td><td>${g.home ? 'vs' : '@'} <a href="#" class="tlink" data-tplain="${esc(g.opp)}">${esc(g.opp)}</a></td>
+        <td class="${g.result === 'W' ? 'up' : g.result === 'L' ? 'down' : ''}"><b>${g.result}</b> ${g.us}–${g.them}</td><td>${fmtPt(g.margin)}</td><td>${g.total}</td>
+        ${t ? `<td class="${h === null ? '' : h ? 'up' : 'down'}">${h === null ? 'Push' : h ? 'Hit' : 'Miss'}</td>` : ''}</tr>`; }).join('')}
+    </tbody></table></section>` : ''}`;
+  loadImages();
+}
+
+$('#tmBack').onclick = () => showPage(TEAM.from);
+$('#tmBody').addEventListener('click', e => {
+  const crumb = e.target.closest('[data-crumb]');
+  if (crumb) { e.preventDefault(); showPage(TEAM.from); return; }
+  const tab = e.target.closest('[data-tteam]');
+  if (tab && tab.dataset.tteam !== TEAM.team) {
+    [TEAM.team, TEAM.opp] = [tab.dataset.tteam, TEAM.team];
+    renderTeam(); return;
+  }
+  const other = e.target.closest('[data-tplain]');          // a past opponent: its own page (no game or bet)
+  if (other) {
+    e.preventDefault();
+    Object.assign(TEAM, { team: other.dataset.tplain, opp: null, home: null, away: null, event: '', start: null, bet: null, range: 'L10', modeSet: false, mode: 'margin' });
+    renderTeam(); window.scrollTo(0, 0); return;
+  }
+  const m = e.target.closest('[data-mode]');
+  if (m) { TEAM.mode = m.dataset.mode; TEAM.modeSet = true; renderTeam(); return; }
+  const rg = e.target.closest('[data-trange]');
+  if (rg) { TEAM.range = rg.dataset.trange; renderTeam(); }
+});
+
+// In a game bet's pop-up: each team's last 5 results, with a link to its page.
+function fillTeamBox(r) {
+  const box = $('#bmTeams');
+  if (!box) return;
+  const pairs = [[r.away_team, r.home_team], [r.home_team, r.away_team]];
+  const ready = pairs.every(([a, b]) => teamKey(r.sport_key, a, b) in TEAM_DATA);
+  if (!ready) {
+    box.innerHTML = '<p class="muted small">Loading past games…</p>';
+    loadTeams(r.sport_key, pairs).then(() => { if ($('#betModal').open && $('#bmTeams') && PROPS.openTeamRow === r) fillTeamBox(r); });
+    return;
+  }
+  const rows = pairs.map(([a, b]) => {
+    const d = TEAM_DATA[teamKey(r.sport_key, a, b)];
+    if (!d) return '';
+    const g5 = d.log.slice(0, 5);
+    return `<div class="tm-mini"><button class="linkbtn" type="button" data-team="${esc(a)}"><b>${esc(a)}</b> →</button>
+      <span class="muted small">${esc(d.seasons[0] ? d.seasons[0].record : '')}${d.streak ? ` · ${d.streak[0] === 'W' ? 'won' : d.streak[0] === 'L' ? 'lost' : 'drew'} ${d.streak.slice(1)} in a row` : ''}</span>
+      <div class="phits">${g5.map(g => `<span class="hit ${g.result === 'W' ? 'up' : g.result === 'L' ? 'down' : ''}" title="${esc(g.date.slice(0, 10))} ${g.home ? 'vs' : '@'} ${esc(g.opp)}">${g.result} <b>${g.us}–${g.them}</b> ${g.home ? 'vs' : '@'} ${esc(abbr(g.opp))}</span>`).join('')}</div></div>`;
+  }).join('');
+  box.hidden = !rows;
+  box.innerHTML = rows ? `<h3>Last 5 games</h3>${rows}<p class="muted small">Click a team for all its past games and how this bet would have done in them.</p>` : '';
+  box.querySelectorAll('[data-team]').forEach(b => b.onclick = () => openTeam(r, b.dataset.team));
+}
 
 ['#list', '#mList'].forEach(id => {
   $(id).addEventListener('click', e => {
@@ -1783,7 +2008,7 @@ async function logTrack() {
 }
 
 /* ---------------- Sidebar menu and pages ---------------- */
-const PAGES = { find: '#findPage', props: '#propsView', player: '#playerView', picks: '#picksView', wagers: '#wagersView', bot: '#botView' };
+const PAGES = { find: '#findPage', props: '#propsView', player: '#playerView', team: '#teamView', picks: '#picksView', wagers: '#wagersView', bot: '#botView' };
 
 function openMenu() {
   $('#sidebar').hidden = false;
@@ -1820,7 +2045,7 @@ function closeMenu() {
 const PAGE_SCROLL = {};
 function showPage(page) {
   const leaving = Object.keys(PAGES).find(k => !$(PAGES[k]).hidden);
-  if (leaving && leaving !== 'player') PAGE_SCROLL[leaving] = window.scrollY;
+  if (leaving && leaving !== 'player' && leaving !== 'team') PAGE_SCROLL[leaving] = window.scrollY;
   Object.entries(PAGES).forEach(([k, sel]) => $(sel).hidden = k !== page);
   document.querySelectorAll('.side-item').forEach(b =>
     b.dataset.page === page ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
@@ -1831,7 +2056,8 @@ function showPage(page) {
   if (page === 'wagers') loading = loadWagers();
   if (page === 'props') renderProps();
   if (page === 'player') renderPlayer();
-  const y = page === 'player' || leaving === page ? 0 : (PAGE_SCROLL[page] || 0);
+  if (page === 'team') renderTeam();
+  const y = page === 'player' || page === 'team' || leaving === page ? 0 : (PAGE_SCROLL[page] || 0);
   window.scrollTo(0, y);
   // pages that load their data first: go back to the spot once it's there (unless you've scrolled since)
   if (y && loading && loading.then) loading.then(() => { if (!$(PAGES[page]).hidden && window.scrollY < 5) window.scrollTo(0, y); }).catch(() => {});

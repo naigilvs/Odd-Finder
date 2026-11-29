@@ -141,3 +141,26 @@ class PlayerForm(unittest.TestCase):
         self.assertEqual(f["minutes"]["last"], 31.0)
         self.assertEqual(f["recent"][0]["start"], True)
         self.assertEqual(len(f["recent"]), 15)
+
+
+class TeamPage(unittest.TestCase):
+    def test_past_games_results_and_head_to_head(self):
+        import chatbot
+        import stats
+        games = [{"id": str(i), "date": f"2026-11-{i + 1:02d}T00:00Z", "season": 2027, "home": "Charlotte Hornets",
+                  "away": "Brooklyn Nets" if i % 3 == 0 else "Boston Celtics", "hs": 100.0 + i, "as": 105.0, "neutral": False}
+                 for i in range(12)]
+        games.append({"id": "old", "date": "2026-03-01T00:00Z", "season": 2026, "home": "Brooklyn Nets",
+                      "away": "Charlotte Hornets", "hs": 90.0, "as": 99.0, "neutral": False})
+        lg = mock.Mock(store=mock.Mock(games=mock.Mock(return_value=games)))
+        with mock.patch.dict(stats._leagues, {"basketball_nba": lg}):
+            out = app.team_forms([{"key": "k", "sport_key": "basketball_nba", "team": "Charlotte Hornets", "opponent": "Brooklyn Nets"},
+                                  {"key": "none", "sport_key": "tennis_atp", "team": "Someone"}])
+        t = out["k"]
+        self.assertEqual(t["log"][0]["date"][:10], "2026-11-12")                 # newest first
+        self.assertEqual(len(t["season_log"]), 12)                               # this season only
+        self.assertEqual(t["seasons"][0]["record"], "6-5-1")                     # 106-111 won, 105-105 tied
+        self.assertEqual(t["streak"], "W6")
+        self.assertEqual(t["last10"], "6-3-1")
+        self.assertEqual(len(t["h2h"]["games"]), 5)                              # 4 this season + 1 last
+        self.assertIsNone(out["none"])
