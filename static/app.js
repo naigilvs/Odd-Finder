@@ -986,6 +986,13 @@ async function loadForms(groups) {
 }
 
 // "6/15": how often the side went over (or under) the line, colored by how often.
+// ☆ / ★: save a side to My picks (or remove it)
+function propStar(r, attr) {
+  const on = !!savedPick(r);
+  return `<button type="button" class="pstar${on ? ' on' : ''}" ${attr} aria-label="${on ? 'Remove from My picks' : `Save ${esc(betLabel(r))} to My picks`}"
+    title="${on ? 'Saved to My picks. Click to remove' : `Save ${esc(betLabel(r))} to My picks`}">${on ? '★' : '☆'}</button>`;
+}
+
 function hitChip(label, b, side) {
   if (!b || !b.games) return '';
   const n = side === 'Under' ? b.under : b.over;
@@ -1005,7 +1012,7 @@ function formBars(f, side = 'Over') {
   const top = Math.max(f.line, ...games.map(g => g.value)) * 1.15 || 1;
   return `<div class="pbars" aria-label="Last ${games.length} games">${games.map(g =>
     `<i class="${(side === 'Under' ? g.value < f.line : g.value > f.line) ? 'up' : 'down'}" style="height:${Math.max(4, g.value / top * 100).toFixed(0)}%"
-      title="${esc(g.date)} ${g.home ? 'vs' : '@'} ${esc(g.opp)}: ${g.value}"></i>`).join('')}
+      title="${esc(g.date)} ${g.home ? 'vs' : '@'} ${esc(g.opp)}: ${g.value}${g.min != null ? ` in ${g.min} min` : ''}"></i>`).join('')}
     <em style="bottom:${(f.line / top * 100).toFixed(0)}%"></em></div>`;
 }
 
@@ -1054,17 +1061,17 @@ function renderProps(keepScroll) {
     const sides = g.sides.map(sr => {
       PROPS.flat.push(sr);
       const tags = [sr === g.pick && sr.ev > 0 ? 'Best value' : '', sr === g.likely && g.sides.length > 1 ? 'Likelier' : ''].filter(Boolean);
-      return `<button class="pside${sr === g.pick ? ' is-pick' : ''}" data-pi="${PROPS.flat.length - 1}">
+      return `<div class="pside-wrap"><button class="pside${sr === g.pick ? ' is-pick' : ''}" data-pi="${PROPS.flat.length - 1}">
         <span class="pside-top"><b>${esc(sr.outcome)}${sr.point != null ? ' ' + sr.point : ''}</b><span class="o">${sr.american}</span></span>
         <span>${pct(chance(sr), 0)} chance · <span class="${sr.ev > 0 ? 'up' : 'down'}">${signed(sr.ev)}</span></span>
-        ${tags.length ? `<em>${tags.join(' · ')}</em>` : ''}</button>`;
+        ${tags.length ? `<em>${tags.join(' · ')}</em>` : ''}</button>${propStar(sr, `data-pi="${PROPS.flat.length - 1}"`)}</div>`;
     }).join('');
     const side = g.pick.outcome === 'Under' ? 'Under' : 'Over';
     const hits = f && f.line != null
       ? `<div class="phits"><span class="muted small">${side} hit:</span>${hitChips(f, side)}<span class="muted small">avg ${f.last15.avg}, last 15</span></div>`
       : (!f && r.point != null && !PROPS.asked.has(formKey(r)) ? '<div class="phits muted small">Hit rates loading…</div>' : '');
     return `<div class="prop">
-      <div class="pwho" data-gi="${gi}" role="button" tabindex="0" title="Open ${esc(r.player)}'s prop page">${avatarFor(r)}<div><b>${esc(r.player)}</b><span>${esc(r.event)}, ${when(r.start)}</span>${injTag(r)}</div></div>
+      <div class="pwho" data-gi="${gi}" role="button" tabindex="0" title="Open ${esc(r.player)}'s prop page">${avatarFor(r)}<div><b>${esc(r.player)}</b><span>${shortRole(f)}${esc(r.event)}, ${when(r.start)}</span>${injTag(r)}</div></div>
       <div class="pstat"><b>${esc(r.market_label)}</b>${r.point != null ? `<span class="pline">${r.point}</span>` : ''}
         <small class="muted">${esc(SRC_NAMES[r.odds_source] || '')}</small></div>
       <div class="psides">${sides}</div>
@@ -1091,7 +1098,7 @@ function fillHitRates(r) {
     return;
   }
   const side = r.outcome === 'Under' ? 'Under' : 'Over';
-  box.innerHTML = `<h3>Hit rate at ${r.point}</h3>
+  box.innerHTML = `${roleLine(r, f) ? `<p class="bm-role"><b>${esc(r.player)}:</b> ${roleLine(r, f)}.</p>` : ''}<h3>Hit rate at ${r.point}</h3>
     <div class="phits">${hitChips(f, side)}</div>
     <p class="muted small">${esc(side)} ${r.point} in his last 5, 10 and 15 games, this season${f.vs ? ` and against the ${esc(nick(f.vs.opp))}` : ''}. Average ${f.last15.avg} ${esc(f.stat)} over the last 15${f.home_avg != null ? ` (home ${f.home_avg}, away ${f.away_avg ?? '–'})` : ''}.</p>
     ${formBars(f, side)}
@@ -1108,7 +1115,13 @@ $('#prFilters').addEventListener('click', e => {
   renderProps(true);
 });
 document.querySelectorAll('#prSortPills button').forEach(b => b.onclick = () => { PROPS.sort = b.dataset.sort; renderProps(true); });
-$('#prList').addEventListener('click', e => {
+$('#prList').addEventListener('click', async e => {
+  const star = e.target.closest('.pstar');
+  if (star) {
+    e.stopPropagation();
+    await toggleSave(star.dataset.gp != null ? PROPS.shownGroups[+star.dataset.gp].pick : PROPS.flat[+star.dataset.pi]);
+    return renderProps(true);
+  }
   const b = e.target.closest('.pside');
   if (b) return openBet(PROPS.flat[+b.dataset.pi]);
   const who = e.target.closest('[data-gi]');
@@ -1131,8 +1144,8 @@ function propCard(g, gi) {
   const o = g.sides.find(x => x.outcome === 'Over' || x.outcome === 'Yes'), u = g.sides.find(x => x.outcome === 'Under');
   const b = f && f.last15, n = b && b.games ? (side === 'Under' ? b.under : b.over) : null;
   return `<div class="pcard${pick.ev > 0 ? ' value' : ''}" data-gi="${gi}" role="button" tabindex="0" aria-label="Open ${esc(r.player)}, ${esc(r.market_label)} ${r.point ?? ''}">
-    ${injTag(r)}
-    <div class="pc-who">${avatarFor(r)}<b>${esc(r.player)}</b><span>${esc(r.event)}</span><span>${when(r.start)}</span></div>
+    ${injTag(r)}${propStar(pick, `data-gp="${gi}"`)}
+    <div class="pc-who">${avatarFor(r)}<b>${esc(r.player)}</b><span>${shortRole(f)}${esc(r.event)}</span><span>${when(r.start)}</span></div>
     <div class="pc-box"><small>${esc(r.market_label)}</small><b>${r.point ?? (o ? o.outcome : '')}</b>
       <span>${o ? `${esc(o.outcome === 'Yes' ? 'Yes' : 'O')} ${o.american}` : ''}${o && u ? ' | ' : ''}${u ? `U ${u.american}` : ''}</span></div>
     <div class="pc-foot">
@@ -1176,10 +1189,37 @@ function bigBars(games, line, side = 'Over') {
   const top = Math.max(line ?? 0, ...list.map(g => g.value)) * 1.15 || 1;
   return `<div class="bigbars">
     ${line != null ? `<div class="bb-line" style="bottom:${(LABELS + line / top * AREA).toFixed(0)}px"><span>${line}</span></div>` : ''}
-    ${list.map(g => `<div class="bb" title="${esc(g.date)} ${g.home ? 'vs' : '@'} ${esc(g.opp)}: ${g.value}">
+    ${list.map(g => `<div class="bb" title="${esc(g.date)} ${g.home ? 'vs' : '@'} ${esc(g.opp)}: ${g.value}${g.min != null ? ` in ${g.min} min` : ''}${'start' in g ? (g.start ? ', started' : ', off the bench') : ''}">
       <div class="bb-area"><b>${g.value}</b><i class="${line == null ? '' : g.value === line ? 'push' : (side === 'Under' ? g.value < line : g.value > line) ? 'up' : 'down'}" style="height:${Math.max(3, g.value / top * 100).toFixed(0)}%"></i></div>
       <small>${g.home ? 'vs' : '@'} ${esc(abbr(g.opp))}</small><small>${esc(g.date.slice(5).replace('-', '/'))}</small></div>`).join('')}
   </div>`;
+}
+
+// Who he is lately: position, how often he starts, his minutes (from the saved box scores).
+const POSITIONS = {
+  basketball: { G: 'Guard', F: 'Forward', C: 'Center', PG: 'Point guard', SG: 'Shooting guard', SF: 'Small forward', PF: 'Power forward' },
+  icehockey: { C: 'Center', LW: 'Left wing', RW: 'Right wing', W: 'Wing', D: 'Defenseman', G: 'Goalie' },
+  americanfootball: { QB: 'Quarterback', RB: 'Running back', WR: 'Wide receiver', TE: 'Tight end', FB: 'Fullback', K: 'Kicker' },
+};
+// "G · Starter · 31 min · " for cards and lists
+function shortRole(f) {
+  if (!f) return '';
+  const bits = [f.pos, f.starts && f.starts.games ? (f.starts.started / f.starts.games >= 0.5 ? 'Starter' : 'Bench') : '',
+    f.minutes && f.minutes.avg15 ? `${Math.round(f.minutes.avg15)} min` : ''].filter(Boolean);
+  return bits.length ? `${esc(bits.join(' · '))}<br>` : '';
+}
+function roleLine(r, f) {
+  if (!f) return '';
+  const bits = [];
+  const pos = f.pos && ((POSITIONS[r.sport_key.split('_')[0]] || {})[f.pos] || f.pos);
+  if (pos) bits.push(esc(pos));
+  const st = f.starts;
+  if (st && st.games) bits.push(st.started === st.games ? `starter (all of his last ${st.games})`
+    : st.started === 0 ? `comes off the bench (last ${st.games})`
+    : `${st.last ? 'started' : 'came off the bench'} last game; started ${st.started} of his last ${st.games}`);
+  const m = f.minutes;
+  if (m && m.avg15) bits.push(`${m.avg15} min a game over his last 15 (${m.avg5} last 5, ${m.last} last game)`);
+  return bits.join(' · ');
 }
 
 // Hit rates at any line (from the games we have): L5, L10, L15, this season, against the opponent.
@@ -1249,7 +1289,8 @@ function renderPlayer() {
   $('#plBody').innerHTML = `
     <nav class="crumbs" aria-label="Where you are"><a href="#" data-crumb="props">All props</a> › <span>${esc(r.player)}</span> › <b>${esc(r.market_label)}${r.point != null ? ' ' + r.point : ''}</b></nav>
     <div class="pl-head">
-      <div class="pl-who">${avatarFor(r)}<div><h2>${esc(r.player)}</h2><span>${esc(r.event)} · ${when(r.start)} · ${esc(r.sport)}</span>${injTag(r)}</div></div>
+      <div class="pl-who">${avatarFor(r)}<div><h2>${esc(r.player)}</h2><span>${esc(r.event)} · ${when(r.start)} · ${esc(r.sport)}</span>
+        ${roleLine(r, f) ? `<span class="pl-role">${roleLine(r, f)}</span>` : ''}${injTag(r)}</div></div>
     </div>
     <div class="pl-tabs" role="tablist">${groups.map(x => {
       const o = x.sides.find(y => y.outcome === 'Over' || y.outcome === 'Yes'), u = x.sides.find(y => y.outcome === 'Under');
@@ -1265,9 +1306,9 @@ function renderPlayer() {
       <div><small>Confidence</small><b>${confidence(pick).label}</b><span>how sure the bot is</span></div>
       <div><small>Hit rate L15</small><b>${f && f.last15 && f.last15.games ? `${side === 'Under' ? f.last15.under : f.last15.over}/${f.last15.games}` : '–'}</b><span>${esc(side)} ${r.point ?? ''}</span></div>
     </div>
-    <div class="pl-sides">${g.sides.map((sr, i) => `<button class="pside${sr === pick ? ' is-pick' : ''}" data-pi="${i}">
+    <div class="pl-sides">${g.sides.map((sr, i) => `<div class="pside-wrap"><button class="pside${sr === pick ? ' is-pick' : ''}" data-pi="${i}">
       <span class="pside-top"><b>${esc(sr.outcome)}${sr.point != null ? ' ' + sr.point : ''}</b><span class="o">${sr.american}</span></span>
-      <span>${pct(chance(sr), 0)} chance · <span class="${sr.ev > 0 ? 'up' : 'down'}">${signed(sr.ev)}</span> value · full details →</span></button>`).join('')}</div>
+      <span>${pct(chance(sr), 0)} chance · <span class="${sr.ev > 0 ? 'up' : 'down'}">${signed(sr.ev)}</span> value · full details →</span></button>${propStar(sr, `data-pi="${i}"`)}</div>`).join('')}</div>
     <div class="pl-grid">
       <section class="pl-card">
         <div class="pl-card-head"><h3>Prop analysis</h3>
@@ -1283,8 +1324,8 @@ function renderPlayer() {
       </section>
       <aside class="pl-side">${matchupBox(f)}<div class="pl-card"><h3>Notes</h3><ul class="pl-notes">${playerNotes(g, f).map(n => `<li>${n}</li>`).join('') || '<li class="muted">Nothing special about this one.</li>'}</ul></div></aside>
     </div>
-    ${f && games.length ? `<section class="pl-card"><h3>Game log</h3><table class="pl-log"><thead><tr><th>Date</th><th>Opponent</th><th>${esc(f.stat)}</th><th>vs ${line}</th></tr></thead><tbody>
-      ${games.map(x => `<tr><td>${esc(x.date)}</td><td>${x.home ? 'vs' : '@'} ${esc(x.opp)}</td><td><b>${x.value}</b></td>
+    ${f && games.length ? `<section class="pl-card"><h3>Game log</h3><table class="pl-log"><thead><tr><th>Date</th><th>Opponent</th>${games.some(x => x.min != null) ? '<th>Min</th>' : ''}${games.some(x => 'start' in x) ? '<th>Role</th>' : ''}<th>${esc(f.stat)}</th><th>vs ${line}</th></tr></thead><tbody>
+      ${games.map(x => `<tr><td>${esc(x.date)}</td><td>${x.home ? 'vs' : '@'} ${esc(x.opp)}</td>${games.some(y => y.min != null) ? `<td>${x.min ?? '–'}</td>` : ''}${games.some(y => 'start' in y) ? `<td class="muted">${'start' in x ? (x.start ? 'Starter' : 'Bench') : '–'}</td>` : ''}<td><b>${x.value}</b></td>
         <td class="${x.value === line ? '' : (side === 'Under' ? x.value < line : x.value > line) ? 'up' : 'down'}">${x.value > line ? 'Over' : x.value < line ? 'Under' : 'Push'}</td></tr>`).join('')}
     </tbody></table></section>` : ''}`;
   loadImages();
@@ -1293,7 +1334,9 @@ function renderPlayer() {
 }
 
 $('#plBack').onclick = () => showPage('props');
-$('#plBody').addEventListener('click', e => {
+$('#plBody').addEventListener('click', async e => {
+  const star = e.target.closest('.pstar');
+  if (star) { await toggleSave(PROPS.flat[+star.dataset.pi]); return renderPlayer(); }
   const tab = e.target.closest('.pl-tabs button');
   if (tab) { PLAYER.key = tab.dataset.k; PLAYER.line = null; renderPlayer(); return; }
   const crumb = e.target.closest('[data-crumb]');
@@ -1537,6 +1580,22 @@ async function picksApi(body) {
 async function loadPicks() { try { await picksApi({ action: 'list' }); } catch (e) { /* picks are optional */ } }
 
 // Save a bet to My picks, or remove it if it's already saved.
+// Save a scanned bet to My picks (if it isn't already) and return the saved pick.
+async function savePick(r, stake) {
+  const have = savedPick(r);
+  if (have) return have;
+  const s = statOf(r);
+  const pick = {
+    event_id: r.event_id, sport_key: r.sport_key, sport: r.sport, event: r.event, home_team: r.home_team,
+    away_team: r.away_team, start: r.start, market: r.market, market_label: r.market_label, selection: r.selection,
+    label: betLabel(r), outcome: r.outcome, team_total_for: r.team_total_for, player: r.player, american: r.american,
+    book: state.book.name, confidence: confidence(r).label, point: r.point, decimal: r.decimal, chance: chance(r),
+    fair_prob: r.fair_prob, stats_prob: s && s.prob != null ? s.prob : undefined, book_prob: r.book_prob, ev: r.ev,
+  };
+  await picksApi({ action: 'save', pick, stake });
+  return savedPick(r);
+}
+
 async function toggleSave(r, stake) {
   if (!r) return;
   const existing = savedPick(r);
@@ -1545,15 +1604,7 @@ async function toggleSave(r, stake) {
       await picksApi({ action: 'delete', id: existing.id });
       toast('Removed from My picks');
     } else {
-      const s = statOf(r);
-      const pick = {
-        event_id: r.event_id, sport_key: r.sport_key, sport: r.sport, event: r.event, home_team: r.home_team,
-        away_team: r.away_team, start: r.start, market: r.market, market_label: r.market_label, selection: r.selection,
-        label: betLabel(r), outcome: r.outcome, team_total_for: r.team_total_for, player: r.player, american: r.american,
-        book: state.book.name, confidence: confidence(r).label, point: r.point, decimal: r.decimal, chance: chance(r),
-        fair_prob: r.fair_prob, stats_prob: s && s.prob != null ? s.prob : undefined, book_prob: r.book_prob, ev: r.ev,
-      };
-      await picksApi({ action: 'save', pick, stake });
+      await savePick(r, stake);
       toast('Saved to My picks');
     }
   } catch (e) {
@@ -2440,7 +2491,83 @@ $('#wRows').addEventListener('input', e => {
   const row = e.target.closest('.wrow');
   if (!row) return;
   if (e.target.classList.contains('f-won')) row.dataset.autoWon = '';
+  if (e.target.classList.contains('f-note') || e.target.classList.contains('l-note')) showSuggestions(e.target);
   syncRow(row);
+});
+
+/* ---- while you type what you bet on: matching bets from your scans, to add in one click */
+const SUGGEST = { input: null, list: [] };
+function scannedNow() {
+  const now = Date.now();
+  return Object.values(state.results).flatMap(v => v.rows).concat(more.rows).filter(r => new Date(r.start) > now);
+}
+function showSuggestions(input) {
+  const box = suggestBox();
+  const q = input.value.trim();
+  const isParlayName = input.classList.contains('f-note') && isParlay(input.closest('.wrow'));
+  const words = q.split(/\s+/).filter(Boolean);
+  if (isParlayName || q.length < 3 || !words.length) { box.hidden = true; return; }
+  const seen = new Set();
+  SUGGEST.list = scannedNow().filter(r => Calc.matchesSearch(r, q))
+    .sort((a, b) => (b.player && q.toLowerCase().includes((b.player || '').split(' ').pop().toLowerCase())) - (a.player && q.toLowerCase().includes((a.player || '').split(' ').pop().toLowerCase()))
+      || a.start.localeCompare(b.start) || betLabel(a).localeCompare(betLabel(b)))
+    .filter(r => { const k = `${r.event_id}|${r.market}|${r.selection}`; if (seen.has(k)) return false; seen.add(k); return true; })
+    .slice(0, 6);
+  SUGGEST.input = input;
+  if (!SUGGEST.list.length) { box.hidden = true; return; }
+  box.innerHTML = `<div class="sg-head">From your scans: click to add (it's saved to My picks too, so the result is checked for you)</div>` +
+    SUGGEST.list.map((r, i) => `<button type="button" data-sg="${i}"><b>${esc(betLabel(r))}</b> <span class="o">${r.american}</span>
+      <small>${esc(r.event)}, ${when(r.start)} · ${pct(chance(r), 0)} chance · ${signed(r.ev)} value</small></button>`).join('');
+  const rect = input.getBoundingClientRect();
+  Object.assign(box.style, { left: `${rect.left + window.scrollX}px`, top: `${rect.bottom + window.scrollY + 4}px`, width: `${Math.max(rect.width, 320)}px` });
+  box.hidden = false;
+}
+function suggestBox() {
+  let box = $('#wSuggest');
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'wSuggest';
+    box.className = 'w-suggest';
+    box.hidden = true;
+    document.body.appendChild(box);
+    box.addEventListener('mousedown', e => e.preventDefault());          // keep the typing box focused
+    box.addEventListener('click', e => { const b = e.target.closest('[data-sg]'); if (b) useSuggestion(SUGGEST.list[+b.dataset.sg]); });
+  }
+  return box;
+}
+async function useSuggestion(r) {
+  const input = SUGGEST.input, row = input && input.closest('.wrow');
+  suggestBox().hidden = true;
+  if (!r || !row) return;
+  try {
+    const p = await savePick(r);
+    if (!p) throw new Error('Couldn\'t save that bet to My picks');
+    refreshStars();
+    const leg = input.closest('.leg');
+    if (leg) {
+      fillPickOptions(row);
+      leg.dataset.pickId = p.id;
+      leg.querySelector('.l-pick').value = p.id;
+      leg.querySelector('.l-note').value = p.label || p.selection;
+      row.dataset.autoWon = '1';
+      syncRow(row);
+      setWagerStatus(`Added ${p.label || p.selection} from your scan (and saved it to My picks).`);
+    } else {
+      fillPickOptions(row);
+      f(row, 'f-pick').value = p.id;
+      choosePick(row, p.id);
+      setWagerStatus(`Added ${p.label || p.selection} from your scan at ${p.american} (and saved it to My picks). Check the amount you wagered.`);
+    }
+  } catch (err) { setWagerStatus(err.message, true); }
+}
+$('#wRows').addEventListener('keydown', e => {
+  const box = $('#wSuggest');
+  if (!box || box.hidden || !(e.target.classList.contains('f-note') || e.target.classList.contains('l-note'))) return;
+  if (e.key === 'Escape') { box.hidden = true; return; }
+  if (e.key === 'Enter' && SUGGEST.list.length) { e.preventDefault(); useSuggestion(SUGGEST.list[0]); }
+});
+$('#wRows').addEventListener('focusout', e => {
+  if (e.target.classList.contains('f-note') || e.target.classList.contains('l-note')) setTimeout(() => { if ($('#wSuggest')) $('#wSuggest').hidden = true; }, 150);
 });
 $('#wRows').addEventListener('click', e => {
   const row = e.target.closest('.wrow');

@@ -167,6 +167,15 @@ class ReadingBoxScores(unittest.TestCase):
         self.assertEqual((p["name"], p["pts"], p["sog"]), ("Connor McDavid", 3.0, 5.0))
         self.assertAlmostEqual(p["min"], 21.5)
 
+    def test_nba_keeps_position_and_starter(self):
+        labels = ["MIN", "PTS", "REB", "AST", "3PT"]
+        data = {"boxscore": {"players": [{"team": {"displayName": "Hornets"}, "statistics": [{"labels": labels, "athletes": [
+            {"athlete": {"displayName": "Coby White", "position": {"abbreviation": "G"}}, "starter": True, "stats": ["34", "21", "4", "6", "3-8"]},
+            {"athlete": {"displayName": "Bench Guy", "position": {"abbreviation": "F"}}, "starter": False, "stats": ["12", "4", "2", "0", "0-1"]}]}]}]}}
+        a, b = P.parse_nba(data)
+        self.assertEqual((a["pos"], a["start"], a["min"], a["3pm"]), ("G", True, 34.0, 3.0))
+        self.assertEqual((b["pos"], b["start"]), ("F", False))
+
     def test_nfl_categories_are_combined_per_player(self):
         data = {"boxscore": {"players": [{"team": {"displayName": "Bengals"}, "statistics": [
             {"name": "passing", "labels": ["C/ATT", "YDS"], "athletes": [{"athlete": {"displayName": "Joe Burrow"}, "stats": ["28/40", "300"]}]},

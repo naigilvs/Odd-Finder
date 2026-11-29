@@ -58,6 +58,14 @@ def _toi(x):
     return float(m) + (float(s) / 60 if s else 0)
 
 
+def _role(a):
+    """Position (G, F, C, LW, D, QB…) and whether he started, when ESPN says."""
+    out = {"pos": ((a.get("athlete") or {}).get("position") or {}).get("abbreviation") or ""}
+    if a.get("starter") is not None:
+        out["start"] = bool(a["starter"])
+    return out
+
+
 def parse_nba(data):
     players = []
     for team in data.get("boxscore", {}).get("players", []):
@@ -76,7 +84,7 @@ def parse_nba(data):
                 if mins > 0:
                     players.append({"name": a["athlete"]["displayName"], "team": tname, "min": mins,
                                     "pts": _num(s[idx["PTS"]]), "reb": _num(s[idx["REB"]]),
-                                    "ast": _num(s[idx["AST"]]), "3pm": _num(s[idx["3PT"]])})
+                                    "ast": _num(s[idx["AST"]]), "3pm": _num(s[idx["3PT"]]), **_role(a)})
             except (ValueError, KeyError, IndexError):
                 continue
     return players
@@ -103,7 +111,7 @@ def parse_nhl(data):
                     if toi > 0:
                         players[a["athlete"]["displayName"]] = {
                             "name": a["athlete"]["displayName"], "team": tname, "min": toi,
-                            "pts": _num(s[ix["G"]]) + _num(s[ix["A"]]), "sog": _num(s[ix["S"]])}
+                            "pts": _num(s[ix["G"]]) + _num(s[ix["A"]]), "sog": _num(s[ix["S"]]), **_role(a)}
                 except (ValueError, KeyError, IndexError):
                     continue
     return list(players.values())
@@ -127,7 +135,7 @@ def parse_nfl(data):
                     continue
                 name = a["athlete"]["displayName"]
                 p = players.setdefault(name, {"name": name, "team": tname, "min": 1.0,
-                                              "passyds": 0.0, "rushyds": 0.0, "recyds": 0.0, "rec": 0.0})
+                                              "passyds": 0.0, "rushyds": 0.0, "recyds": 0.0, "rec": 0.0, **_role(a)})
                 try:
                     for label, key in fields.items():
                         p[key] = _num(s[labels.index(label)])
@@ -200,10 +208,44 @@ class BoxScoreStore:
             self.games = {}          # event id -> {"date", "season", "home", "away", "players": [...]}
         for g in self.games.values():                # older saved games: add combined stats
             add_combos(sport, g.get("players", []))
+        self.version = 0                             # bumps when saved games change (indexes rebuild)
+        self.refilling = False
 
     def save(self):
         stats.DATA_DIR.mkdir(exist_ok=True)
         self.file.write_text(json.dumps(self.games, separators=(",", ":")))
+
+    def refill(self, season, limit=1500):
+        """Download again this season's games saved before positions and starters were kept
+        (free ESPN box scores, a few at a time), so props can say a player's position, whether
+        he starts, and his minutes."""
+        if self.refilling:
+            return 0
+        self.refilling = True
+        try:
+            todo = [eid for eid, g in self.games.items() if g.get("season") == season and g.get("players")
+                    and "pos" not in g["players"][0]][:limit]
+            done = 0
+
+            def one(eid):
+                try:
+                    return eid, fetch_box(self.sport, eid)
+                except Exception:
+                    return eid, None
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                for i, (eid, players) in enumerate(pool.map(one, todo), 1):
+                    if players:
+                        self.games[eid] = dict(self.games[eid], players=players)
+                        done += 1
+                    if i % 50 == 0:
+                        self.version += 1
+                        self.save()
+            self.version += 1
+            if done:
+                self.save()
+            return done
+        finally:
+            self.refilling = False
 
     def update(self, results):
         """Download box scores for finished games we don't have yet."""
@@ -222,6 +264,8 @@ class BoxScoreStore:
                 if i % 100 == 0:
                     self.save()
         self.save()
+        if todo:
+            self.version += 1
         return sorted(self.games.values(), key=lambda g: g["date"])
 
 
@@ -496,6 +540,7 @@ class LiveProps:
             with self.lock:
                 self.state, self.names = state, names
                 self.status, self.error = "ready", None
+            threading.Thread(target=self.store.refill, args=(season,), daemon=True).start()   # positions, starters
         except Exception as e:
             with self.lock:
                 self.status = "ready" if self.state else "error"

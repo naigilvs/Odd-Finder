@@ -764,3 +764,24 @@
   .bm-hit { margin: 14px 0 4px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; }
   .bm-hit h3 { margin-top: 0; }
   .pr-side .toggle { justify-content: flex-start; margin: 0; flex-direction: row; }
+  /* wagers: bets from your scans while typing */
+  .w-suggest { position: absolute; z-index: 50; background: var(--panel); border: 1px solid var(--slate); border-radius: 10px;
+               box-shadow: 0 10px 30px rgba(0,0,0,.45); overflow: hidden; max-width: 92vw; }
+  .w-suggest[hidden] { display: none; }
+  .w-suggest .sg-head { padding: 8px 12px; font-size: 12px; color: var(--slate); border-bottom: 1px solid var(--line); }
+  .w-suggest button { display: block; width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--line);
+                      color: var(--chalk); padding: 9px 12px; font: 14px var(--body); cursor: pointer; }
+  .w-suggest button:last-child { border-bottom: 0; }
+  .w-suggest button:hover, .w-suggest button:focus { background: var(--panel-2); }
+  .w-suggest .o { color: var(--amber); font-weight: 600; margin-left: 6px; }
+  .w-suggest small { display: block; color: var(--slate); font-size: 12px; margin-top: 2px; }
+  .pl-role { display: block; margin-top: 4px; color: var(--chalk) !important; font-size: 14px; }
+  .bm-role { margin: 0 0 8px; font-size: 14px; color: var(--slate); }
+  .bm-role b { color: var(--chalk); }
+  /* save to My picks from All props */
+  .pside-wrap { flex: 1 1 0; min-width: 0; display: flex; gap: 4px; align-items: stretch; }
+  .pside-wrap .pside { flex: 1 1 auto; }
+  .pstar { background: none; border: 1px solid var(--line); border-radius: 8px; color: var(--slate); font-size: 18px; width: 34px; cursor: pointer; flex: 0 0 auto; }
+  .pstar:hover { color: var(--amber); border-color: var(--amber); }
+  .pstar.on { color: var(--amber); border-color: var(--amber); }
+  .pcard > .pstar { position: absolute; top: 8px; right: 8px; width: 32px; height: 32px; border-radius: 50%; background: var(--panel-2); }

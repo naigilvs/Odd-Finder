@@ -101,7 +101,8 @@
     const words = plain(query).split(/\s+/).filter(Boolean).map(w => SEARCH_WORDS[w] || w);
     if (!words.length) return true;
     const hay = plain([betLabel(r), r.selection, r.event, r.market_label, r.sport, r.player, r.pick_team, r.home_team, r.away_team].join(' '));
-    return words.every(w => hay.includes(w));
+    // numbers match whole numbers only: "23.5" doesn't find 223.5
+    return words.every(w => /^\d+(\.\d+)?$/.test(w) ? new RegExp(`(^|[^\\d.])${w.replace('.', '\\.')}($|[^\\d])`).test(hay) : hay.includes(w));
   }
 
   // ---- one side per bet

@@ -230,6 +230,8 @@ test('search finds bets by any words in them', () => {
   assert.equal(Calc.matchesSearch(r, 'lebron points'), true);
   assert.equal(Calc.matchesSearch(r, 'LEBRON pts 24.5'), true);           // case, "pts"
   assert.equal(Calc.matchesSearch(r, 'lebron o24'), false);               // "o24" isn't a word in it
+  assert.equal(Calc.matchesSearch(r, 'lebron 4.5'), false);              // numbers match whole numbers, not part of 24.5
+  assert.equal(Calc.matchesSearch(r, 'lebron 24'), true);
   assert.equal(Calc.matchesSearch(r, 'lebron over'), true);
   assert.equal(Calc.matchesSearch(r, 'pacers'), true);                    // the game
   assert.equal(Calc.matchesSearch(r, 'lebron rebounds'), false);

@@ -731,7 +731,8 @@ def _player_games(sport, key):
     """A player's saved games, newest first (indexed once per box-score update: fast for many props)."""
     store = props_stats.LIVE[sport].store
     seen = _GAMES_BY_PLAYER.get(sport)
-    if not seen or seen[0] != len(store.games):
+    stamp = (len(store.games), getattr(store, "version", 0))
+    if not seen or seen[0] != stamp:
         idx = {}
         for g in list(store.games.values()):
             for pl in g["players"]:
@@ -740,7 +741,7 @@ def _player_games(sport, key):
                     idx.setdefault(_key(pl["name"]), []).append((g["date"], pl, home, g["away"] if home else g["home"], g.get("season")))
         for games in idx.values():
             games.sort(key=lambda x: x[0], reverse=True)
-        seen = _GAMES_BY_PLAYER[sport] = (len(store.games), idx)
+        seen = _GAMES_BY_PLAYER[sport] = (stamp, idx)
     return seen[1].get(key, [])
 
 
@@ -752,9 +753,19 @@ def player_form(sport, player, market, line=None, opp=None):
     stat = cfg and cfg["markets"].get((market or "").replace("alternate_", "", 1))
     if not stat:
         return None
-    games = [(d, pl[stat], h, o, se) for d, pl, h, o, se in _player_games(sport, _key(player)) if stat in pl]
-    if not games:
+    rows = [(d, pl, h, o, se) for d, pl, h, o, se in _player_games(sport, _key(player)) if stat in pl]
+    if not rows:
         return None
+    games = [(d, pl[stat], h, o, se) for d, pl, h, o, se in rows]
+    timed = sport != "americanfootball_nfl"            # NFL box scores don't record playing time
+
+    def game(d, pl, h, o):
+        g = {"date": d[:10], "value": pl[stat], "home": h, "opp": o}
+        if timed:
+            g["min"] = round(pl.get("min", 0), 1)
+        if "start" in pl:
+            g["start"] = pl["start"]
+        return g
     vals = [v for _, v, _, _, _ in games]
 
     def block(xs):
@@ -769,14 +780,24 @@ def player_form(sport, player, market, line=None, opp=None):
     out = {"stat": cfg["labels"][stat], "line": line, "last5": block(vals[:5]), "last10": block(vals[:10]),
            "last15": block(vals[:15]), "last20": block(vals[:20]),
            "season": block([v for _, v, _, _, se in games if se == season]),
-           "recent": [{"date": d[:10], "value": v, "home": h, "opp": o} for d, v, h, o, _ in games[:15]],
+           "recent": [game(d, pl, h, o) for d, pl, h, o, _ in rows[:15]],
            "home_avg": round(sum(home) / len(home), 1) if home else None,
            "away_avg": round(sum(away) / len(away), 1) if away else None}
-    out["season_games"] = [{"date": d[:10], "value": v, "home": h, "opp": o} for d, v, h, o, se in games if se == season][:82]
+    out["season_games"] = [game(d, pl, h, o) for d, pl, h, o, se in rows if se == season][:82]
     if opp:
-        vs = [(d, v, h, o) for d, v, h, o, _ in games if stats.same_team_strict(o, opp)][:10]
-        out["vs"] = dict(block([v for _, v, _, _ in vs]), opp=opp)
-        out["vs_games"] = [{"date": d[:10], "value": v, "home": h, "opp": o} for d, v, h, o in vs]
+        vs = [(d, pl, h, o) for d, pl, h, o, _ in rows if stats.same_team_strict(o, opp)][:10]
+        out["vs"] = dict(block([pl[stat] for _, pl, _, _ in vs]), opp=opp)
+        out["vs_games"] = [game(d, pl, h, o) for d, pl, h, o in vs]
+    # who he is lately: position, how often he starts, his minutes
+    last15 = [pl for _, pl, _, _, _ in rows[:15]]
+    out["pos"] = next((pl["pos"] for pl in last15 if pl.get("pos")), "")
+    known = [pl["start"] for pl in last15 if "start" in pl]
+    if known:
+        out["starts"] = {"started": sum(known), "games": len(known), "last": known[0]}
+    if timed:
+        mins = [pl.get("min", 0) for pl in last15]
+        out["minutes"] = {"last": round(mins[0], 1), "avg5": round(sum(mins[:5]) / len(mins[:5]), 1),
+                          "avg15": round(sum(mins) / len(mins), 1)}
     return out
 
 

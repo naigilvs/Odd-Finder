@@ -118,3 +118,26 @@ class Reuse(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PlayerForm(unittest.TestCase):
+    def test_hit_rates_minutes_starts_and_position(self):
+        import chatbot
+        import props_stats
+        games = {}
+        for i in range(20):
+            games[f"g{i}"] = {"date": f"2026-11-{i + 1:02d}T00:00Z", "season": 2027, "home": "Charlotte Hornets",
+                              "away": "Brooklyn Nets" if i % 4 == 0 else "Boston Celtics",
+                              "players": [{"name": "Coby White", "team": "Charlotte Hornets", "min": 30.0 + (i == 19),
+                                           "pts": 10.0 + i, "reb": 3.0, "ast": 4.0, "3pm": 2.0, "pos": "G", "start": i >= 5}]}
+        store = mock.Mock(games=games, version=7)
+        with mock.patch.object(props_stats.LIVE["basketball_nba"], "store", store):
+            chatbot._GAMES_BY_PLAYER.pop("basketball_nba", None)
+            f = chatbot.player_form("basketball_nba", "Coby White", "player_points", 24.5, "Brooklyn Nets")
+        self.assertEqual((f["last15"]["over"], f["last15"]["games"]), (5, 15))     # 25..29 of 15..29
+        self.assertEqual((f["season"]["games"], f["vs"]["games"], f["vs"]["over"]), (20, 5, 1))
+        self.assertEqual(f["pos"], "G")
+        self.assertEqual(f["starts"], {"started": 15, "games": 15, "last": True})
+        self.assertEqual(f["minutes"]["last"], 31.0)
+        self.assertEqual(f["recent"][0]["start"], True)
+        self.assertEqual(len(f["recent"]), 15)
