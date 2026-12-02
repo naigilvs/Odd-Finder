@@ -440,6 +440,11 @@
   .wform.editing { border-color: var(--amber); box-shadow: 0 0 0 1px var(--amber); }
   .pick.being-edited { background: rgba(255, 194, 51, .08); }
   #wList .pick.pending { border-left-color: var(--amber); }
+  .w-tabs { margin: 14px 0 10px; }
+  .w-tabs:empty { display: none; }
+  .w-tabs button { min-width: 110px; font-weight: 600; }
+  .w-tabs button span { display: inline-block; min-width: 22px; margin-left: 4px; padding: 1px 7px; border-radius: 999px; background: var(--ink); color: var(--slate); font-size: 12px; }
+  .w-tabs button[aria-selected="true"] span { background: var(--amber); color: var(--ink); }
   .wform .wnote { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--slate); flex: 1 1 280px; min-width: 0; }
   .wform .wnote select { width: 100%; }
   .pmain .tag-pick { display: inline-block; width: auto; margin-left: 6px; font-size: 11px; font-weight: 600; color: var(--amber); border: 1px solid var(--amber); border-radius: 4px; padding: 0 6px; vertical-align: 2px; }

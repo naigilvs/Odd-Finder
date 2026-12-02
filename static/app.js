@@ -2199,7 +2199,9 @@ function loadLeagues() {
 }
 
 /* ---------------- My wagers ---------------- */
-const WAGERS = { list: [], editing: null, bankroll: null, settingsOpen: false };
+const WAGERS = { list: [], editing: null, bankroll: null, settingsOpen: false, tab: localStorage.getItem('wTab') || 'pending' };
+// Tabs above the list: bets still waiting (current), wins, losses, pushes (only when there are any) and all.
+const W_TABS = [['pending', 'Current'], ['won', 'Won'], ['lost', 'Lost'], ['push', 'Pushed'], ['all', 'All']];
 const BANKROLL_FIELDS = ['start', 'unit_pct', 'kelly', 'cap_pct', 'max_stake', 'daily_loss', 'exposure_pct'];
 const KELLY_WORD = { 0.125: 'eighth Kelly', 0.25: 'quarter Kelly', 0.5: 'half Kelly', 1: 'full Kelly' };
 const todayLocal = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
@@ -2461,14 +2463,18 @@ function renderBankroll() {
       <button class="btn-scan" type="button" data-br="open">Set up bankroll</button></div>`;
     return;
   }
-  const moved = Calc.moved(b), bal = Calc.balance(b, WAGERS.list), net = bal - b.start - moved;   // profit excludes deposits
+  const moved = Calc.moved(b), bal = Calc.balance(b, WAGERS.list), stake = Calc.atStake(WAGERS.list);
+  const pend = WAGERS.list.filter(w => w.result === 'pending').length;
+  const net = bal + stake - b.start - moved;               // profit: settled bets only (not deposits or money still on bets)
   const tone = net > 0 ? 'up' : net < 0 ? 'down' : '';
   const limits = [b.max_stake > 0 && `max stake ${dollars(b.max_stake)}`, b.daily_loss > 0 && `daily loss limit ${dollars(b.daily_loss)}`,
     b.exposure_pct > 0 && `pending bets up to ${b.exposure_pct}% of bankroll`].filter(Boolean);
   box.innerHTML = `
     <div class="br-top">
       <div class="br-nums">
-        <div><b>${dollars(bal)}</b>balance (started at ${dollars(b.start)}${moved ? `, ${moved > 0 ? '+' : '−'}${dollars(Math.abs(moved))} ${moved > 0 ? 'added' : 'withdrawn'} since` : ''})</div>
+        <div><b>${dollars(bal)}</b>balance (started at ${dollars(b.start)}${moved ? `, ${moved > 0 ? '+' : '−'}${dollars(Math.abs(moved))} ${moved > 0 ? 'added' : 'withdrawn'} since` : ''}).
+          Placing a bet takes its stake out; a win puts back the stake plus what you won.</div>
+        ${pend ? `<div><b>${dollars(stake)}</b>on ${pend} current bet${pend === 1 ? '' : 's'} (${dollars(Math.round((bal + stake) * 100) / 100)} with it counted)</div>` : ''}
         <div><b class="${tone}">${signedDollars(Math.round(net * 100) / 100)}</b>${net >= 0 ? 'profit' : 'loss'} from your wagers (not counting money added or withdrawn)</div>
       </div>
       <div class="br-actions">
@@ -2676,7 +2682,12 @@ function renderWagers() {
       `current streak (latest ${s.streak.length === 1 ? 'bet' : `${s.streak.length} bets`} in a row)`),
     s.pending && card(dollars(s.atStake), '', `at stake on ${s.pending} pending bet${s.pending === 1 ? '' : 's'}`),
   ].filter(Boolean).join('') : '';
-  $('#wList').innerHTML = list.map(w => {
+  const counts = Object.fromEntries(W_TABS.map(([k]) => [k, k === 'all' ? list.length : list.filter(w => w.result === k).length]));
+  if (!W_TABS.some(([k]) => k === WAGERS.tab)) WAGERS.tab = 'pending';
+  $('#wTabs').innerHTML = WAGERS.list.length ? W_TABS.filter(([k]) => k !== 'push' || counts.push || WAGERS.tab === 'push').map(([k, l]) =>
+    `<button type="button" role="tab" data-wtab="${k}" aria-selected="${k === WAGERS.tab}">${l} <span>${counts[k]}</span></button>`).join('') : '';
+  const shown = WAGERS.tab === 'all' ? list : list.filter(w => w.result === WAGERS.tab);
+  $('#wList').innerHTML = shown.map(w => {
     const n = Calc.wagerNet(w);
     const amount = w.result === 'pending' ? `<span class="muted">${dollars(w.wagered)} at stake</span>` : `<span class="${tone(n)}"><b>${signedDollars(n)}</b></span>`;
     return `
@@ -2693,7 +2704,10 @@ function renderWagers() {
   }).join('');
   $('#wEmpty').innerHTML = !WAGERS.list.length
     ? '<div class="big" aria-hidden="true">💵</div><h3>No wagers logged yet</h3><p>Add the bets you placed with the form above. Use "+ Add another wager" to log several at once.</p>'
-    : !list.length ? '<h3>No wagers in this period</h3><p>Choose a longer period above to see older ones.</p>' : '';
+    : !list.length ? '<h3>No wagers in this period</h3><p>Choose a longer period above to see older ones.</p>'
+    : !shown.length ? {
+        pending: '<h3>No current bets</h3><p>Bets you add as Pending show here until you set the result. Their stakes are already taken out of your balance.</p>',
+        won: '<h3>No wins in this period</h3>', lost: '<h3>No losses in this period</h3>', push: '<h3>No pushes in this period</h3>' }[WAGERS.tab] || '' : '';
   $('#wEmpty').hidden = !$('#wEmpty').innerHTML;
 }
 
@@ -2835,8 +2849,13 @@ $('#wForm').addEventListener('submit', async e => {
     if (editing) await wagersApi({ action: 'update', id: editing, wager: wagers[0] });
     else await wagersApi({ action: 'add_many', wagers });
     const one = wagers[0];
-    const what = one.result === 'won' ? `won ${dollars(one.won)}` : one.result === 'lost' ? `lost ${dollars(one.wagered)}`
-      : one.result === 'push' ? 'push' : `pending, ${dollars(one.wagered)} at stake`;
+    const what = one.result === 'won' ? `won ${dollars(one.won)} (${dollars(Math.round((one.wagered + one.won) * 100) / 100)} back with the stake)`
+      : one.result === 'lost' ? `lost ${dollars(one.wagered)}`
+      : one.result === 'push' ? 'push, stake back' : `pending, ${dollars(one.wagered)} taken out of your balance until it's settled`;
+    if (WAGERS.tab !== 'all' && wagers.every(w => w.result === one.result)) {   // show it where it went
+      WAGERS.tab = one.result;
+      localStorage.setItem('wTab', WAGERS.tab);
+    }
     const keepDate = rows.length ? f(rows[rows.length - 1], 'f-date').value : todayLocal();
     resetForm(editing ? todayLocal() : keepDate);                        // a new batch keeps its date for the next one
     setWagerStatus(editing ? `Saved: ${what}.` : wagers.length > 1 ? `Added ${wagers.length} wagers.` : `Added: ${what}.`);
@@ -2859,3 +2878,11 @@ $('#wList').addEventListener('click', async e => {
 
 // Start the app (kept last so everything above is defined first).
 init().catch(e => { document.body.innerHTML = `<p style="padding:40px">Odd Finder couldn't start: ${esc(e.message)}</p>`; });
+
+$('#wTabs').addEventListener('click', e => {
+  const b = e.target.closest('[data-wtab]');
+  if (!b) return;
+  WAGERS.tab = b.dataset.wtab;
+  localStorage.setItem('wTab', WAGERS.tab);
+  renderWagers();
+});

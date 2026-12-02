@@ -236,16 +236,19 @@
   }
 
   // ---- bankroll
-  // Balance: the starting bankroll plus the net of every settled wager.
+  // Balance: the money in your account, like a sportsbook shows it. Placing a bet takes its
+  // stake out (pending); a win pays back the stake plus the winnings, a push the stake, a loss nothing.
   // Money added (+) or withdrawn (-) since the start.
   const moved = settings => (settings.moves || []).reduce((a, m) => a + m.amount, 0);
+  const cashChange = w => w.result === 'pending' ? -w.wagered : wagerNet(w);
+  const atStake = list => Math.round(list.filter(w => w.result === 'pending').reduce((a, w) => a + w.wagered, 0) * 100) / 100;
   function balance(settings, list) {
-    return Math.round((settings.start + moved(settings) + list.reduce((a, w) => a + wagerNet(w), 0)) * 100) / 100;
+    return Math.round((settings.start + moved(settings) + list.reduce((a, w) => a + cashChange(w), 0)) * 100) / 100;
   }
   // Balance after each day with settled wagers or money added/withdrawn, oldest first.
   function balanceHistory(settings, list) {
     const byDay = new Map();
-    for (const w of list) if (w.result !== 'pending') byDay.set(w.date, (byDay.get(w.date) || 0) + wagerNet(w));
+    for (const w of list) byDay.set(w.date, (byDay.get(w.date) || 0) + cashChange(w));
     for (const m of settings.moves || []) byDay.set(m.date, (byDay.get(m.date) || 0) + m.amount);
     let b = settings.start;
     return [...byDay.keys()].sort().map(date => {
@@ -283,15 +286,16 @@
     }
     if (settings.exposure_pct > 0 && settings.start > 0 && fresh.some(w => w.result === 'pending')) {
       const pending = existing.concat(fresh).filter(w => w.result === 'pending').reduce((a, w) => a + w.wagered, 0);
-      const limit = Math.max(bal, 0) * settings.exposure_pct / 100;
-      if (pending > limit) out.push(`You'd have $${r2(pending)} waiting on pending bets, more than ${settings.exposure_pct}% of your $${bal} bankroll.`);
+      const total = r2(bal + atStake(existing));                    // the bankroll, counting money already on bets
+      const limit = Math.max(total, 0) * settings.exposure_pct / 100;
+      if (pending > limit) out.push(`You'd have $${r2(pending)} waiting on pending bets, more than ${settings.exposure_pct}% of your $${total} bankroll.`);
     }
     return out;
   }
 
   const api = { MARKET_WEIGHT, chance, agrees, confidence, CONF_RANK, betLabel, americanOdds, lineGroup, bestLines, betGroup, pickSides,
                 pickProfit, summarize, winFromOdds, parlayDecimal, parlayResult, wagerNet, wagerSummary,
-                balance, balanceHistory, kellyStake, bankrollWarnings, freePoints, moved, matchesSearch };
+                balance, atStake, balanceHistory, kellyStake, bankrollWarnings, freePoints, moved, matchesSearch };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Calc = api;
 })(this);

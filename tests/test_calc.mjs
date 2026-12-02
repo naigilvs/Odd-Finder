@@ -162,8 +162,13 @@ test('bankroll: balance, history and suggested stakes', () => {
   const S = { start: 500, unit_pct: 1, kelly: 0.25, cap_pct: 2, max_stake: 0, daily_loss: 0, exposure_pct: 10 };
   const w = (date, result, wagered, won = 0) => ({ date, result, wagered, won });
   const list = [w('2026-11-02', 'lost', 20), w('2026-11-01', 'won', 50, 45), w('2026-11-02', 'won', 10, 9), w('2026-11-03', 'pending', 30)];
-  assert.equal(Calc.balance(S, list), 534);
-  assert.deepEqual(Calc.balanceHistory(S, list), [{ date: '2026-11-01', balance: 545 }, { date: '2026-11-02', balance: 534 }]);
+  assert.equal(Calc.balance(S, list), 504);                     // the $30 pending bet's stake is taken out
+  assert.equal(Calc.atStake(list), 30);
+  assert.deepEqual(Calc.balanceHistory(S, list), [{ date: '2026-11-01', balance: 545 }, { date: '2026-11-02', balance: 534 },
+    { date: '2026-11-03', balance: 504 }]);
+  const settled = list.map(x => x.result === 'pending' ? { ...x, result: 'won', won: 27 } : x);
+  assert.equal(Calc.balance(S, settled), 561);                  // a win pays back the $30 stake plus $27
+  assert.equal(Calc.balance(S, list.map(x => x.result === 'pending' ? { ...x, result: 'push' } : x)), 534);
   // 55% at -110: full Kelly ~5.5%, quarter ~1.4% -> about $7 on $500
   const k = Calc.kellyStake(0.55, 1.909, 500, S, 'medium');
   assert.equal(k.stake, 6.87);
