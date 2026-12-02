@@ -2473,7 +2473,7 @@ function renderBankroll() {
   box.innerHTML = `
     <div class="br-top">
       <div class="br-nums">
-        <div><b>${dollars(bal)}</b>balance (started at ${dollars(b.start)}${moved ? `, ${moved > 0 ? '+' : '−'}${dollars(Math.abs(moved))} ${moved > 0 ? 'added' : 'withdrawn'} since` : ''}).
+        <div><b>${dollars(bal)}</b>balance (started at ${dollars(b.start)}${moved ? `, ${moved > 0 ? '+' : '−'}${dollars(Math.abs(moved))} from money ${(b.moves || []).some(m => m.kind === 'adjust') ? 'added, withdrawn or corrected' : moved > 0 ? 'added' : 'withdrawn'} since` : ''}).
           Placing a bet takes its stake out; a win adds the amount won (the payout, stake included).</div>
         ${pend ? `<div><b>${dollars(stake)}</b>on ${pend} current bet${pend === 1 ? '' : 's'} (${dollars(Math.round((bal + stake) * 100) / 100)} with it counted)</div>` : ''}
         <div><b class="${tone}">${signedDollars(Math.round(net * 100) / 100)}</b>${net >= 0 ? 'profit' : 'loss'} from your wagers (not counting money added or withdrawn)</div>
@@ -2481,6 +2481,7 @@ function renderBankroll() {
       <div class="br-actions">
         <button class="linkbtn" type="button" data-money="deposit">+ Add money</button>
         <button class="linkbtn" type="button" data-money="withdraw">− Withdraw</button>
+        <button class="linkbtn" type="button" data-money="adjust">✎ Edit balance</button>
         <button class="linkbtn" type="button" data-br="open">Bankroll settings</button>
       </div>
     </div>
@@ -2493,6 +2494,18 @@ function renderBankroll() {
 
 // Add money / Withdraw: a small form, and the list of past ones (with Delete)
 function moneyForm(kind) {
+  if (kind === 'adjust') {
+    const bal = Calc.balance(WAGERS.bankroll, WAGERS.list);
+    return `<form class="money-form" id="moneyForm" novalidate>
+    <b>Set your balance to what your sportsbook shows</b>
+    <label>Balance <span class="br-in">$<input type="number" step="0.01" id="moneyAmount" value="${bal}"></span></label>
+    <label>Date <input type="date" id="moneyDate" value="${todayLocal()}"></label>
+    <label>Note <input id="moneyNote" maxlength="80" placeholder="optional"></label>
+    <span><button type="button" class="linkbtn" data-money="cancel">Cancel</button>
+      <button class="btn-scan small" type="submit">Save balance</button></span>
+    <small class="muted">Saved as a correction (the difference from ${dollars(bal)}), listed with money added and withdrawn: it changes your balance but not your profit, and you can delete it to undo. Stakes on current bets are already taken out.</small>
+  </form>`;
+  }
   return `<form class="money-form" id="moneyForm" novalidate>
     <b>${kind === 'deposit' ? 'Add money to your bankroll' : 'Withdraw from your bankroll'}</b>
     <label>Amount <span class="br-in">$<input type="number" min="0" step="0.01" id="moneyAmount" placeholder="0"></span></label>
@@ -2505,10 +2518,10 @@ function moneyForm(kind) {
 function moneyList(b) {
   const moves = (b.moves || []).slice().sort((x, y) => (y.date + y.created).localeCompare(x.date + x.created));
   if (!moves.length) return '';
-  return `<details class="money-list"${WAGERS.moneyOpen ? ' open' : ''}><summary>Money added and withdrawn (${moves.length})</summary>
+  return `<details class="money-list"${WAGERS.moneyOpen ? ' open' : ''}><summary>Money added, withdrawn and corrected (${moves.length})</summary>
     ${moves.map(m => `<div class="money-row"><span>${fmtDate(m.date)}</span>
       <b class="${m.amount > 0 ? 'up' : 'down'}">${m.amount > 0 ? '+' : '−'}${dollars(Math.abs(m.amount))}</b>
-      <span class="muted">${esc(m.note || (m.amount > 0 ? 'Added' : 'Withdrawn'))}</span>
+      <span class="muted">${esc(m.note || (m.kind === 'adjust' ? 'Balance corrected' : m.amount > 0 ? 'Added' : 'Withdrawn'))}${m.note && m.kind === 'adjust' ? ' (correction)' : ''}</span>
       <button type="button" class="linkbtn remove" data-money-del="${esc(m.id)}">Delete</button></div>`).join('')}
   </details>`;
 }
@@ -2607,7 +2620,7 @@ $('#bankroll').addEventListener('click', async e => {
   }
   const del = e.target.closest('[data-money-del]');
   if (del) {
-    if (!confirm('Delete this deposit or withdrawal? Your balance will change back.')) return;
+    if (!confirm('Delete this entry? Your balance will change back.')) return;
     try { await wagersApi({ action: 'money_delete', id: del.dataset.moneyDel }); WAGERS.moneyOpen = true; setWagerStatus('Deleted.'); }
     catch (err) { setWagerStatus(err.message, true); }
     return renderWagers();
@@ -2622,6 +2635,18 @@ $('#bankroll').addEventListener('submit', async e => {
   e.preventDefault();
   if (e.target.id === 'moneyForm') {
     const kind = WAGERS.moneyForm, amount = +$('#moneyAmount').value;
+    if (kind === 'adjust') {
+      if ($('#moneyAmount').value === '' || !isFinite(amount)) return setWagerStatus('Enter your balance.', true);
+      const diff = Math.round((amount - Calc.balance(WAGERS.bankroll, WAGERS.list)) * 100) / 100;
+      if (!diff) { WAGERS.moneyForm = null; renderBankroll(); return setWagerStatus('Your balance is already ' + dollars(amount) + '.'); }
+      try {
+        await wagersApi({ action: 'money_add', move: { kind, amount: diff, date: $('#moneyDate').value, note: $('#moneyNote').value } });
+        WAGERS.moneyForm = null;
+        setWagerStatus(`Balance set to ${dollars(amount)} (${signedDollars(diff)} correction).`);
+        renderWagers();
+      } catch (err) { setWagerStatus(err.message, true); }
+      return;
+    }
     if (!(amount > 0)) return setWagerStatus('Enter how much money.', true);
     try {
       await wagersApi({ action: 'money_add', move: { kind, amount, date: $('#moneyDate').value, note: $('#moneyNote').value } });

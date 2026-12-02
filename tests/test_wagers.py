@@ -174,6 +174,17 @@ class WagerLog(unittest.TestCase):
                 self.store.add_money(bad)
             self.assertIn(words, str(e.exception))
 
+    def test_balance_correction_keeps_its_sign_across_a_restart(self):
+        self.store.set_bankroll({"start": 10})
+        self.store.add_money({"kind": "adjust", "amount": -2.36, "date": "2026-12-02"})       # set the balance lower
+        self.store.add_money({"kind": "adjust", "amount": "1.5", "date": "2026-12-02", "note": "FanDuel bonus"})
+        again = wagers.WagerStore(self.store.path).bankroll["moves"]
+        self.assertEqual([(m["kind"], m["amount"]) for m in again], [("adjust", -2.36), ("adjust", 1.5)])
+        for bad, words in [({"kind": "adjust", "amount": 0}, "already right"), ({"kind": "adjust", "amount": "x"}, "number")]:
+            with self.assertRaises(ValueError) as e:
+                self.store.add_money(bad)
+            self.assertIn(words, str(e.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

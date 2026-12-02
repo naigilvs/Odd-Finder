@@ -133,11 +133,26 @@ def clean_bankroll(data):
 
 
 def clean_money(data):
-    """One deposit or withdrawal from the page: {date, kind: "deposit"/"withdraw", amount, note}."""
+    """One deposit, withdrawal or balance correction from the page: {date, kind, amount, note}.
+    A correction ("adjust") is the difference between the balance you typed and the one the page
+    worked out, so it can be either sign."""
     if not isinstance(data, dict):
         raise ValueError("That deposit or withdrawal is missing details.")
-    if data.get("kind") not in ("deposit", "withdraw"):
+    if data.get("kind") not in ("deposit", "withdraw", "adjust"):
         raise ValueError("Choose add money or withdraw.")
+    if data["kind"] == "adjust":
+        try:
+            amount = round(float(data.get("amount")), 2)
+        except (TypeError, ValueError):
+            raise ValueError("Enter a number for your balance.")
+        if amount != amount or amount == 0 or abs(amount) > MAX_AMOUNT:
+            raise ValueError("That balance is already right." if amount == 0 else "Enter a sensible balance.")
+        try:
+            day = date.fromisoformat(str(data.get("date") or date.today().isoformat()))
+        except ValueError:
+            raise ValueError("Enter a valid date.")
+        return {"date": day.isoformat(), "kind": "adjust", "amount": amount,
+                "note": str(data.get("note") or "").strip()[:80]}
     amount = _money(data.get("amount"), "amount")
     if amount <= 0:
         raise ValueError("Enter how much money.")
@@ -153,7 +168,9 @@ def _clean_moves(items):
     out = []
     for m in items if isinstance(items, list) else []:
         try:
-            c = clean_money({"kind": m.get("kind"), "amount": abs(float(m.get("amount", 0))), "date": m.get("date"), "note": m.get("note")})
+            amt = float(m.get("amount", 0))
+            c = clean_money({"kind": m.get("kind"), "amount": amt if m.get("kind") == "adjust" else abs(amt),
+                             "date": m.get("date"), "note": m.get("note")})
             c.update(id=str(m.get("id") or uuid.uuid4().hex[:12])[:20], created=str(m.get("created") or "")[:40])
             out.append(c)
         except (ValueError, TypeError, AttributeError):
