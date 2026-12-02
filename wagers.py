@@ -6,7 +6,9 @@ you wagered, and whether it won (and how much), lost, pushed, or is still pendin
 (set the result later). Every entry can be edited. Kept in data/wagers.json on your
 computer and backed up with your picks.
 
-Net result of one wager:  won -> +amount won (profit, not counting the stake)
+"Amount won" is the full payout, stake included (what the sportsbook paid back).
+
+Net result of one wager:  won -> amount won - amount wagered (the profit)
                           lost -> -amount wagered
                           push -> 0 (stake returned)
                           pending -> not counted yet
@@ -46,7 +48,9 @@ def clean(data):
         raise ValueError("Choose whether it won, lost, pushed or is still pending.")
     won = _money(data.get("won") or 0, "amount won") if result == "won" else 0.0
     if result == "won" and won <= 0:
-        raise ValueError("Enter how much you won (your profit, not counting the stake).")
+        raise ValueError("Enter how much you won (the full payout, including your stake).")
+    if result == "won" and won < wagered:
+        raise ValueError(f"Enter how much you won as the full payout, including your ${wagered:g} stake, so at least ${wagered:g}.")
     try:
         day = date.fromisoformat(str(data.get("date") or date.today().isoformat()))
     except ValueError:
@@ -158,7 +162,7 @@ def _clean_moves(items):
 
 
 def net(w):
-    return w["won"] if w["result"] == "won" else -w["wagered"] if w["result"] == "lost" else 0.0
+    return round(w["won"] - w["wagered"], 2) if w["result"] == "won" else -w["wagered"] if w["result"] == "lost" else 0.0
 
 
 class WagerStore:

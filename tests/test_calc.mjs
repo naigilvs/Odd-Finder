@@ -91,7 +91,7 @@ test('saved picks: profit and summary', () => {
 });
 
 test('my wagers: net and totals', () => {
-  const w = (result, wagered, won = 0) => ({ result, wagered, won });
+  const w = (result, wagered, won = 0) => ({ result, wagered, won: won && wagered + won });     // won: profit -> stored payout
   assert.equal(Calc.wagerNet(w('won', 50, 45.45)), 45.45);
   assert.equal(Calc.wagerNet(w('lost', 20)), -20);
   assert.equal(Calc.wagerNet(w('push', 30)), 0);
@@ -104,7 +104,7 @@ test('my wagers: net and totals', () => {
 });
 
 test('my wagers: pending bets are kept out of profit and record', () => {
-  const w = (result, wagered, won = 0) => ({ result, wagered, won });
+  const w = (result, wagered, won = 0) => ({ result, wagered, won: won && wagered + won });     // won: profit -> stored payout
   const s = Calc.wagerSummary([w('won', 50, 45.45), w('lost', 20), w('pending', 40), w('pending', 10)]);
   assert.deepEqual([s.count, s.won, s.lost, s.pending], [2, 1, 1, 2]);
   assert.equal(s.wagered, 70);
@@ -114,12 +114,12 @@ test('my wagers: pending bets are kept out of profit and record', () => {
 });
 
 test('amount won from the odds', () => {
-  assert.equal(Calc.winFromOdds(50, 2.5), 75);       // +150
-  assert.equal(Calc.winFromOdds(50, 1.909), 45.45);  // -110
+  assert.equal(Calc.winFromOdds(50, 2.5), 125);      // +150: payout, stake included
+  assert.equal(Calc.winFromOdds(50, 1.909), 95.45);  // -110
 });
 
 test('my wagers: extra stats', () => {
-  const w = (result, wagered, won, date, note) => ({ result, wagered, won: won || 0, date, note, created: date });
+  const w = (result, wagered, won, date, note) => ({ result, wagered, won: won ? wagered + won : 0, date, note, created: date });
   const s = Calc.wagerSummary([
     w('won', 50, 45, '2026-11-01', 'A'), w('lost', 30, 0, '2026-11-02', 'B'), w('won', 20, 60, '2026-11-03', 'C'),
     w('push', 10, 0, '2026-11-04', 'D'), w('won', 10, 9, '2026-11-05', 'E'), w('pending', 25, 0, '2026-11-06', 'F'),
@@ -138,7 +138,7 @@ test('my wagers: extra stats', () => {
 test('parlays: combined odds and result', () => {
   const leg = (decimal, status = 'pending') => ({ decimal, status });
   assert.equal(Calc.parlayDecimal([leg(1.909), leg(1.909), leg(1.909)]), 6.9569);   // about +596
-  assert.equal(Calc.winFromOdds(10, Calc.parlayDecimal([leg(1.909), leg(1.909), leg(1.909)])), 59.57);
+  assert.equal(Calc.winFromOdds(10, Calc.parlayDecimal([leg(1.909), leg(1.909), leg(1.909)])), 69.57);
   assert.equal(Calc.parlayDecimal([leg(1.909), leg(1.909, 'push'), leg(1.909)]), 3.6443);  // pushed leg drops out
   assert.equal(Calc.parlayDecimal([leg(2.0), {}]), null);                             // a leg with no odds
   assert.equal(Calc.parlayResult(['won', 'lost', 'pending']), 'lost');
@@ -160,14 +160,14 @@ test('injury news lowers confidence', () => {
 
 test('bankroll: balance, history and suggested stakes', () => {
   const S = { start: 500, unit_pct: 1, kelly: 0.25, cap_pct: 2, max_stake: 0, daily_loss: 0, exposure_pct: 10 };
-  const w = (date, result, wagered, won = 0) => ({ date, result, wagered, won });
+  const w = (date, result, wagered, won = 0) => ({ date, result, wagered, won: won && wagered + won });
   const list = [w('2026-11-02', 'lost', 20), w('2026-11-01', 'won', 50, 45), w('2026-11-02', 'won', 10, 9), w('2026-11-03', 'pending', 30)];
   assert.equal(Calc.balance(S, list), 504);                     // the $30 pending bet's stake is taken out
   assert.equal(Calc.atStake(list), 30);
   assert.deepEqual(Calc.balanceHistory(S, list), [{ date: '2026-11-01', balance: 545 }, { date: '2026-11-02', balance: 534 },
     { date: '2026-11-03', balance: 504 }]);
-  const settled = list.map(x => x.result === 'pending' ? { ...x, result: 'won', won: 27 } : x);
-  assert.equal(Calc.balance(S, settled), 561);                  // a win pays back the $30 stake plus $27
+  const settled = list.map(x => x.result === 'pending' ? { ...x, result: 'won', won: 57 } : x);
+  assert.equal(Calc.balance(S, settled), 561);                  // a $57 payout adds just $57 (504 + 57)
   assert.equal(Calc.balance(S, list.map(x => x.result === 'pending' ? { ...x, result: 'push' } : x)), 534);
   // 55% at -110: full Kelly ~5.5%, quarter ~1.4% -> about $7 on $500
   const k = Calc.kellyStake(0.55, 1.909, 500, S, 'medium');
@@ -223,7 +223,7 @@ test('free odds points estimate', () => {
 test('bankroll: money added and withdrawn', () => {
   const S = { start: 500, unit_pct: 1, kelly: 0.25, cap_pct: 2, max_stake: 0, daily_loss: 0, exposure_pct: 10,
               moves: [{ date: '2026-11-21', amount: 100 }, { date: '2026-11-23', amount: -40 }] };
-  const list = [{ date: '2026-11-22', result: 'won', wagered: 20, won: 18 }];
+  const list = [{ date: '2026-11-22', result: 'won', wagered: 20, won: 38 }];
   assert.equal(Calc.moved(S), 60);
   assert.equal(Calc.balance(S, list), 578);
   assert.deepEqual(Calc.balanceHistory(S, list).map(p => p.balance), [600, 618, 578]);

@@ -17,11 +17,11 @@ class WagerLog(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_add_and_survive_a_restart(self):
-        self.store.add({"date": "2026-11-20", "note": "Lakers -3.5", "wagered": 50, "result": "won", "won": 45.45})
+        self.store.add({"date": "2026-11-20", "note": "Lakers -3.5", "wagered": 50, "result": "won", "won": 95.45})   # payout, stake included
         self.store.add({"date": "2026-11-21", "wagered": 20, "result": "lost"})
         again = wagers.WagerStore(self.store.path).all()
         self.assertEqual([w["date"] for w in again], ["2026-11-21", "2026-11-20"])        # newest first
-        self.assertEqual([wagers.net(w) for w in again], [-20, 45.45])
+        self.assertEqual([wagers.net(w) for w in again], [-20, 45.45])                    # profit: payout minus stake
 
     def test_push_and_lost_ignore_any_amount_won(self):
         w = self.store.add({"date": "2026-11-20", "wagered": 30, "result": "push", "won": 99})
@@ -33,6 +33,7 @@ class WagerLog(unittest.TestCase):
                ({"wagered": "abc", "result": "lost"}, "number"),
                ({"wagered": 10, "result": "maybe"}, "still pending"),
                ({"wagered": 10, "result": "won"}, "how much you won"),
+               ({"wagered": 10, "result": "won", "won": 9}, "at least $10"),      # a payout below the stake
                ({"wagered": 10, "result": "lost", "date": "2026-13-45"}, "date"),
                ({"wagered": float("nan"), "result": "lost"}, "between"),
                ("not a dict", "missing")]
@@ -49,7 +50,7 @@ class WagerLog(unittest.TestCase):
 
     def test_update_and_delete(self):
         w = self.store.add({"date": "2026-11-20", "wagered": 10, "result": "lost"})
-        self.store.update(w["id"], {"date": "2026-11-20", "wagered": 10, "result": "won", "won": 9.09})
+        self.store.update(w["id"], {"date": "2026-11-20", "wagered": 10, "result": "won", "won": 19.09})
         self.assertEqual(self.store.all()[0]["result"], "won")
         with self.assertRaises(KeyError):
             self.store.update("nope", {"wagered": 1, "result": "lost"})
@@ -59,12 +60,12 @@ class WagerLog(unittest.TestCase):
     def test_pending_now_result_later(self):
         w = self.store.add({"date": "2026-11-25", "note": "Chiefs ML", "wagered": 40, "result": "pending", "won": 12})
         self.assertEqual((w["result"], w["won"], wagers.net(w)), ("pending", 0.0, 0.0))      # not counted yet
-        self.store.update(w["id"], {"date": "2026-11-25", "note": "Chiefs ML", "wagered": 40, "result": "won", "won": 36.36})
+        self.store.update(w["id"], {"date": "2026-11-25", "note": "Chiefs ML", "wagered": 40, "result": "won", "won": 76.36})
         got = wagers.WagerStore(self.store.path).all()[0]                                    # saved
-        self.assertEqual((got["result"], got["won"], wagers.net(got)), ("won", 36.36, 36.36))
+        self.assertEqual((got["result"], got["won"], wagers.net(got)), ("won", 76.36, 36.36))
 
     def test_any_wager_can_be_edited_later(self):
-        w = self.store.add({"date": "2026-11-20", "note": "typo", "wagered": 100, "result": "won", "won": 90})
+        w = self.store.add({"date": "2026-11-20", "note": "typo", "wagered": 100, "result": "won", "won": 190})
         self.store.update(w["id"], {"date": "2026-11-19", "note": "Lakers -3.5", "wagered": 10, "result": "lost"})
         got = self.store.all()[0]
         self.assertEqual((got["date"], got["note"], got["wagered"], got["result"], got["won"]),
@@ -86,7 +87,7 @@ class WagerLog(unittest.TestCase):
     def test_several_at_once(self):
         added = self.store.add_many([
             {"date": "2026-11-25", "note": "A", "wagered": 10, "result": "pending"},
-            {"date": "2026-11-25", "note": "B", "wagered": 20, "result": "won", "won": 18},
+            {"date": "2026-11-25", "note": "B", "wagered": 20, "result": "won", "won": 38},
             {"date": "2026-11-25", "note": "C", "wagered": 30, "result": "lost"}])
         self.assertEqual([w["note"] for w in added], ["A", "B", "C"])
         self.assertEqual(len({w["id"] for w in added}), 3)

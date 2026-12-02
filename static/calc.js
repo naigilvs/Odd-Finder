@@ -173,9 +173,9 @@
   }
 
   // ---- my wagers: what you actually bet, and won or lost
-  // Profit on a winning bet from its decimal odds: $50 at 2.50 (+150) wins $75.
+  // What a winning bet pays back from its decimal odds, stake included: $50 at 2.50 (+150) pays $125.
   function winFromOdds(wagered, decimal) {
-    return Math.round(wagered * (decimal - 1) * 100) / 100;
+    return Math.round(wagered * decimal * 100) / 100;
   }
   // ---- parlays
   // Combined decimal odds: the legs' odds multiplied. Pushed legs drop out (as sportsbooks
@@ -197,8 +197,10 @@
     return statuses.every(s => s === 'push') ? 'push' : 'won';
   }
 
+  // A wager's "won" amount is its full payout, stake included (what the sportsbook pays back),
+  // so its profit is the payout minus the stake.
   function wagerNet(w) {
-    return w.result === 'won' ? w.won : w.result === 'lost' ? -w.wagered : 0;
+    return w.result === 'won' ? Math.round((w.won - w.wagered) * 100) / 100 : w.result === 'lost' ? -w.wagered : 0;
   }
   // Pending bets (result not set yet) are kept out of profit and record: shown as money at stake.
   function wagerSummary(list) {
@@ -212,8 +214,8 @@
       s.net += wagerNet(w);
       s[w.result] += 1;
       if (w.result === 'won') {
-        s.totalWon += w.won;
-        if (!s.biggestWin || w.won > s.biggestWin.won) s.biggestWin = w;
+        s.totalWon += wagerNet(w);                                   // profit on the winners
+        if (!s.biggestWin || wagerNet(w) > wagerNet(s.biggestWin)) s.biggestWin = w;
       }
       if (w.result === 'lost') {
         s.totalLost += w.wagered;

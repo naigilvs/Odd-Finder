@@ -2254,7 +2254,7 @@ function makeRow(date) {
         <option value="push">Push (stake returned)</option>
       </select>
     </label>
-    <label class="f-wonwrap">Amount won ($)<input class="f-won" type="number" min="0.01" step="0.01" inputmode="decimal"><small class="f-hint">Your profit, not counting the stake</small></label>
+    <label class="f-wonwrap">Amount won ($)<input class="f-won" type="number" min="0.01" step="0.01" inputmode="decimal"><small class="f-hint">The full payout, including your stake</small></label>
     <button type="button" class="linkbtn remove f-remove" aria-label="Remove this wager from the form">Remove</button>`;
   row.querySelector('.f-date').value = date || todayLocal();
   row.dataset.pickId = '';
@@ -2381,9 +2381,9 @@ function syncRow(row) {
   if (won && decimal > 1 && wagered > 0 && (row.dataset.autoWon || !f(row, 'f-won').value)) {
     f(row, 'f-won').value = Calc.winFromOdds(wagered, decimal);
     row.dataset.autoWon = '1';
-    hint.textContent = `Worked out from ${from} (${oddsText}). Change it if your payout was different.`;
+    hint.textContent = `Payout worked out from ${from} (${oddsText}), stake included. Change it if yours was different.`;
   } else if (!row.dataset.autoWon || !decimal) {
-    hint.textContent = 'Your profit, not counting the stake';
+    hint.textContent = 'The full payout, including your stake';
   }
 }
 
@@ -2406,7 +2406,8 @@ function rowProblem(w) {
     if (blank >= 0) return `parlay leg ${blank + 1}: choose a pick or type what it is`;
   }
   if (!(w.wagered > 0)) return 'enter how much you wagered';
-  if (w.result === 'won' && !(w.won > 0)) return 'enter how much you won (your profit, not counting the stake)';
+  if (w.result === 'won' && !(w.won > 0)) return 'enter how much you won (the full payout, including your stake)';
+  if (w.result === 'won' && w.won < w.wagered) return `enter how much you won as the full payout, including your ${dollars(w.wagered)} stake, so at least ${dollars(w.wagered)}`;
   return null;
 }
 
@@ -2473,7 +2474,7 @@ function renderBankroll() {
     <div class="br-top">
       <div class="br-nums">
         <div><b>${dollars(bal)}</b>balance (started at ${dollars(b.start)}${moved ? `, ${moved > 0 ? '+' : '−'}${dollars(Math.abs(moved))} ${moved > 0 ? 'added' : 'withdrawn'} since` : ''}).
-          Placing a bet takes its stake out; a win puts back the stake plus what you won.</div>
+          Placing a bet takes its stake out; a win adds the amount won (the payout, stake included).</div>
         ${pend ? `<div><b>${dollars(stake)}</b>on ${pend} current bet${pend === 1 ? '' : 's'} (${dollars(Math.round((bal + stake) * 100) / 100)} with it counted)</div>` : ''}
         <div><b class="${tone}">${signedDollars(Math.round(net * 100) / 100)}</b>${net >= 0 ? 'profit' : 'loss'} from your wagers (not counting money added or withdrawn)</div>
       </div>
@@ -2670,13 +2671,13 @@ function renderWagers() {
   const name = w => esc(w.note || 'Wager');
   $('#wSummary').innerHTML = list.length ? [
     s.count && card(signedDollars(s.net), tone(s.net), s.net >= 0 ? 'net profit' : 'net loss'),
-    s.count && card(signedDollars(s.totalWon), s.totalWon ? 'up' : '', `total won on ${s.won} winning bet${s.won === 1 ? '' : 's'}`),
+    s.count && card(signedDollars(Math.round(s.totalWon * 100) / 100), s.totalWon ? 'up' : '', `profit on ${s.won} winning bet${s.won === 1 ? '' : 's'}`),
     s.count && card(s.totalLost ? signedDollars(-s.totalLost) : '$0', s.totalLost ? 'down' : '', `total lost on ${s.lost} losing bet${s.lost === 1 ? '' : 's'}`),
     s.count && card(s.winRate != null ? pct(s.winRate, 0) : '–', '', `win rate (${s.won}-${s.lost}${s.push ? `-${s.push}` : ''} won-lost${s.push ? '-push' : ''})`),
     s.count && card(dollars(s.wagered), '', `wagered on ${s.count} settled bet${s.count === 1 ? '' : 's'}`),
     s.count && card(s.roi != null ? signed(s.roi, 1) : '–', tone(s.net), 'return on money wagered'),
     s.count && card(dollars(s.avgBet), '', 'average bet'),
-    s.biggestWin && card(signedDollars(s.biggestWin.won), 'up', `biggest win: ${name(s.biggestWin)}`),
+    s.biggestWin && card(signedDollars(Calc.wagerNet(s.biggestWin)), 'up', `biggest win: ${name(s.biggestWin)}`),
     s.biggestLoss && card(signedDollars(-s.biggestLoss.wagered), 'down', `biggest loss: ${name(s.biggestLoss)}`),
     s.streak && card(`${s.streak.result === 'won' ? 'Won' : 'Lost'} ${s.streak.length}`, s.streak.result === 'won' ? 'up' : 'down',
       `current streak (latest ${s.streak.length === 1 ? 'bet' : `${s.streak.length} bets`} in a row)`),
@@ -2696,7 +2697,7 @@ function renderWagers() {
         ${w.legs ? `<ol class="legs">${w.legs.map(l => `<li>${esc(l.note)}</li>`).join('')}</ol>` : ''}
         <span>${new Date(w.date + 'T12:00:00').toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}</span></div>
       <div class="pres"><span class="badge ${w.result}">${RESULT_WORD[w.result]}</span>
-        <span class="muted small">Wagered ${dollars(w.wagered)}${w.result === 'won' ? `, won ${dollars(w.won)}` : ''}</span></div>
+        <span class="muted small">Wagered ${dollars(w.wagered)}${w.result === 'won' ? `, paid ${dollars(w.won)}` : ''}</span></div>
       <div class="pact">${amount}
         <button class="linkbtn" data-edit="${w.id}">${w.result === 'pending' ? 'Set result' : 'Edit'}</button>
         <button class="linkbtn remove" data-del="${w.id}" aria-label="Delete this wager">Delete</button></div>
@@ -2849,7 +2850,7 @@ $('#wForm').addEventListener('submit', async e => {
     if (editing) await wagersApi({ action: 'update', id: editing, wager: wagers[0] });
     else await wagersApi({ action: 'add_many', wagers });
     const one = wagers[0];
-    const what = one.result === 'won' ? `won ${dollars(one.won)} (${dollars(Math.round((one.wagered + one.won) * 100) / 100)} back with the stake)`
+    const what = one.result === 'won' ? `won ${dollars(one.won)} back (${signedDollars(Calc.wagerNet(one))} profit)`
       : one.result === 'lost' ? `lost ${dollars(one.wagered)}`
       : one.result === 'push' ? 'push, stake back' : `pending, ${dollars(one.wagered)} taken out of your balance until it's settled`;
     if (WAGERS.tab !== 'all' && wagers.every(w => w.result === one.result)) {   // show it where it went
